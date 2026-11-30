@@ -1,5 +1,6 @@
 package com.sysadminanywhere.directory.config;
 
+import com.sysadminanywhere.common.directory.DirectoryProvider;
 import com.sysadminanywhere.directory.service.JwtService;
 import com.sysadminanywhere.directory.service.ApiTokenService;
 import jakarta.servlet.FilterChain;
@@ -18,10 +19,13 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
     private final JwtService jwtService;
     private final ApiTokenService apiTokenService;
+    private final DirectoryProvider directoryProvider;
 
-    public JwtAuthenticationFilter(JwtService jwtService, ApiTokenService apiTokenService) {
+    public JwtAuthenticationFilter(JwtService jwtService, ApiTokenService apiTokenService,
+                                   DirectoryProvider directoryProvider) {
         this.jwtService = jwtService;
         this.apiTokenService = apiTokenService;
+        this.directoryProvider = directoryProvider;
     }
 
     @Override
@@ -38,6 +42,10 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
             try {
                 var principal = jwtService.parseAndValidate(token);
+                if (principal.provider() != directoryProvider) {
+                    response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+                    return;
+                }
                 if (principal.apiToken() && !apiTokenService.isActive(token, principal.tokenId(), principal.scopes())) {
                     response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
                     return;

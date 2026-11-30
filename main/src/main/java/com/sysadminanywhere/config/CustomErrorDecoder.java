@@ -13,7 +13,9 @@ public class CustomErrorDecoder {
         return (request, body, execution) -> {
             ClientHttpResponse response = execution.execute(request, body);
             int status = response.getStatusCode().value();
-            if (status == 401 || status == 403) {
+            String path = request.getURI().getPath();
+            boolean freeIpaDenial = status == 403 && path.contains("/api/freeipa/");
+            if ((status == 401 || status == 403) && !freeIpaDenial && !path.equals("/api/ldap/authenticate")) {
                 // A downstream service can return 403 when its JWT has expired.
                 VaadinSession session = VaadinSession.getCurrent();
                 if (session != null) {

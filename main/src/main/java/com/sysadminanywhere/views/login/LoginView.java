@@ -1,10 +1,13 @@
 package com.sysadminanywhere.views.login;
 
+import com.sysadminanywhere.common.directory.DirectoryProvider;
 import com.sysadminanywhere.common.directory.dto.JwtResponse;
 import com.sysadminanywhere.config.LoginRestrictionConfiguration;
 import com.sysadminanywhere.security.AuthenticatedUser;
 import com.sysadminanywhere.service.AuthService;
 import com.sysadminanywhere.service.LocaleService;
+import com.sysadminanywhere.views.management.FreeIpaView;
+import com.sysadminanywhere.views.management.OpenLdapView;
 import com.vaadin.flow.component.login.LoginI18n;
 import com.vaadin.flow.component.login.LoginOverlay;
 import com.vaadin.flow.router.BeforeEnterEvent;
@@ -22,6 +25,8 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.web.client.HttpServerErrorException;
+import org.springframework.web.client.ResourceAccessException;
 
 import javax.crypto.SecretKey;
 import java.nio.charset.StandardCharsets;
@@ -41,17 +46,30 @@ public class LoginView extends LoginOverlay implements BeforeEnterObserver, HasD
     private final MessageSource messageSource;
     private final LocaleService localeService;
     private final LoginRestrictionConfiguration loginRestrictionConfig;
+    private final String homeRoute;
 
-    public LoginView(AuthenticatedUser authenticatedUser, AuthService authService, MessageSource messageSource, LocaleService localeService, LoginRestrictionConfiguration loginRestrictionConfig) {
+    public LoginView(AuthenticatedUser authenticatedUser, AuthService authService, MessageSource messageSource,
+                     LocaleService localeService, LoginRestrictionConfiguration loginRestrictionConfig,
+                     @Value("${app.directory.provider}") DirectoryProvider directoryProvider) {
         this.authenticatedUser = authenticatedUser;
         this.messageSource = messageSource;
         this.localeService = localeService;
         this.loginRestrictionConfig = loginRestrictionConfig;
+        String ldapMessages = switch (directoryProvider) {
+            case FREEIPA -> "freeipa";
+            case OPENLDAP -> "openldap";
+            default -> null;
+        };
+        homeRoute = switch (directoryProvider) {
+            case FREEIPA -> FreeIpaView.ROUTE;
+            case OPENLDAP -> OpenLdapView.ROUTE;
+            default -> "";
+        };
 
         LoginI18n i18n = LoginI18n.createDefault();
         i18n.setHeader(new LoginI18n.Header());
         i18n.getHeader().setTitle(getMessage("login_view.title"));
-        i18n.getHeader().setDescription(getMessage("login_view.description"));
+        i18n.getHeader().setDescription(getMessage(ldapMessages == null ? "login_view.description" : ldapMessages + ".login_description"));
         i18n.setAdditionalInformation(null);
         setI18n(i18n);
 
@@ -59,19 +77,22 @@ public class LoginView extends LoginOverlay implements BeforeEnterObserver, HasD
         setOpened(true);
 
         addLoginListener(event -> {
+            if (ldapMessages != null) {
+                setLoginError(i18n, ldapMessages + ".login_invalid");
+            }
             try {
                 JwtResponse response = authService.authenticate(event.getUsername(), event.getPassword());
 
                 if (response.token() != null) {
                     List<String> userGroups = extractGroups(response.token());
                     
-                    if (!loginRestrictionConfig.isUserAllowed(event.getUsername(), userGroups)) {
+                    if (!loginRestrictionConfig.isUserAllowed(response.username(), userGroups)) {
                         setError(true);
                         return;
                     }
 
                     UsernamePasswordAuthenticationToken auth = new UsernamePasswordAuthenticationToken(
-                            event.getUsername(), null, extractAuthorities(response.token())
+                            response.username(), null, extractAuthorities(response.token())
                     );
 
                     SecurityContextHolder.getContext().setAuthentication(auth);
@@ -82,16 +103,25 @@ public class LoginView extends LoginOverlay implements BeforeEnterObserver, HasD
 
                     VaadinSession.getCurrent().setAttribute("jwt_token", response.token());
 
-                    authenticatedUser.save(event.getUsername());
+                    authenticatedUser.save(response.username());
 
-                    getUI().ifPresent(ui -> ui.navigate(""));
+                    getUI().ifPresent(ui -> ui.navigate(homeRoute));
                 } else {
                     setError(true);
                 }
+            } catch (HttpServerErrorException.ServiceUnavailable | ResourceAccessException e) {
+                if (ldapMessages != null) setLoginError(i18n, ldapMessages + ".login_unavailable");
+                setError(true);
             } catch (Exception e) {
                 setError(true);
             }
         });
+    }
+
+    private void setLoginError(LoginI18n i18n, String key) {
+        i18n.getErrorMessage().setTitle(getMessage("freeipa.login_error"));
+        i18n.getErrorMessage().setMessage(getMessage(key));
+        setI18n(i18n);
     }
 
     private String getMessage(String key) {
@@ -103,7 +133,7 @@ public class LoginView extends LoginOverlay implements BeforeEnterObserver, HasD
         if (authenticatedUser.get().isPresent()) {
             // Already logged in
             setOpened(false);
-            event.forwardTo("");
+            event.forwardTo(homeRoute);
         }
 
         setError(event.getLocation().getQueryParameters().getParameters().containsKey("error"));

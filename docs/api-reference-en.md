@@ -16,7 +16,7 @@ Production URLs depend on the reverse proxy and Docker network. Do not expose in
 
 ## Authentication
 
-Obtain a JWT from the Directory Service using an Active Directory account:
+In AD, FreeIPA or OpenLDAP mode, obtain a JWT from the Directory service using an account in the configured directory:
 
 ```http
 POST http://localhost:8081/api/ldap/authenticate
@@ -43,6 +43,20 @@ Regular AD authentication issues a one-hour JWT. Every successful login receives
 | `incidents:write` | Create, update, and close incidents |
 
 API tokens can live from 1 to 365 days (30 by default). The directory stores only the token's SHA-256 fingerprint; the full secret is returned only at creation. Services check token status with the Directory Service, so revocation takes effect immediately.
+
+## FreeIPA and OpenLDAP endpoints
+
+Use `/api/freeipa` or `/api/openldap` for the corresponding provider. An LDAP JWT with `ROLE_READER` grants access to directory reads. In FreeIPA mode, writes additionally require `ROLE_ADMIN` and corresponding FreeIPA permissions.
+
+| Method and path (after the provider prefix) | Parameters |
+| --- | --- |
+| `GET /users`, `GET /groups` | Optional `query`. Returns `entries` and `limitReached`. |
+| `GET /groups/members` | `group`. Returns a list of direct member DNs. |
+| `PUT /users/status` (FreeIPA) | `username`, `disabled` |
+| `PUT /groups/members` (FreeIPA) | `group`, `member`, optional `nestedGroup` |
+| `DELETE /groups/members` (FreeIPA) | `group`, `memberDn` |
+
+In Microsoft Entra ID mode, users sign in through the main application and browse the directory through delegated Microsoft Graph access. The LDAP login endpoint is unavailable in that mode. The examples below apply to Active Directory.
 
 ## Examples
 

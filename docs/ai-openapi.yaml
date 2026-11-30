@@ -1,11 +1,11 @@
 openapi: 3.1.0
 info:
   title: Sysadmin Anywhere REST API
-  version: 5.2.0
+  version: 5.3.0
   description: >-
     Examples for the implemented Directory, Incident, and Inventory service APIs.
-    All operations except authentication require an administrator JWT obtained from
-    POST /api/ldap/authenticate. See api-reference-ru.md and api-reference-en.md
+    LDAP modes issue a JWT at POST /api/ldap/authenticate. Authorization depends on
+    the selected provider, application role, and operation. See api-reference-ru.md and api-reference-en.md
     for service URLs and usage notes.
 servers:
   - url: http://localhost:8081
@@ -89,7 +89,8 @@ paths:
       servers:
         - url: http://localhost:8081
       tags: [Authentication]
-      summary: Authenticate against Active Directory
+      summary: Authenticate against the configured LDAP directory
+      description: Available in Active Directory, FreeIPA and OpenLDAP modes.
       operationId: authenticate
       security: []
       requestBody:
@@ -115,6 +116,134 @@ paths:
                 roles: [ROLE_READER, ROLE_ADMIN]
         '401':
           description: Invalid username or password
+  /api/freeipa/users:
+    get:
+      servers:
+        - url: http://localhost:8081
+      tags: [Directory]
+      summary: Search FreeIPA users
+      operationId: searchFreeIPAUsers
+      parameters:
+        - { name: query, in: query, required: false, schema: { type: string } }
+      responses:
+        '200':
+          description: Directory entries and a flag indicating that the search limit was reached
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DirectorySearchResult' }
+  /api/freeipa/groups:
+    get:
+      servers:
+        - url: http://localhost:8081
+      tags: [Directory]
+      summary: Search FreeIPA groups
+      operationId: searchFreeIPAGroups
+      parameters:
+        - { name: query, in: query, required: false, schema: { type: string } }
+      responses:
+        '200':
+          description: Directory entries and a flag indicating that the search limit was reached
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DirectorySearchResult' }
+  /api/freeipa/users/status:
+    put:
+      servers:
+        - url: http://localhost:8081
+      tags: [Directory]
+      summary: Enable or disable a FreeIPA user
+      operationId: setFreeIPAUserStatus
+      parameters:
+        - { name: username, in: query, required: true, schema: { type: string } }
+        - { name: disabled, in: query, required: true, schema: { type: boolean } }
+      responses:
+        '204': { description: Change applied }
+        '403': { description: Access denied }
+  /api/freeipa/groups/members:
+    get:
+      servers:
+        - url: http://localhost:8081
+      tags: [Directory]
+      summary: List direct FreeIPA group members
+      operationId: listFreeIPAGroupMembers
+      parameters:
+        - { name: group, in: query, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: Direct member distinguished names
+          content:
+            application/json:
+              schema: { type: array, items: { type: string } }
+    put:
+      servers:
+        - url: http://localhost:8081
+      tags: [Directory]
+      summary: Add a direct FreeIPA group member
+      operationId: addFreeIPAGroupMember
+      parameters:
+        - { name: group, in: query, required: true, schema: { type: string } }
+        - { name: member, in: query, required: true, schema: { type: string } }
+        - { name: nestedGroup, in: query, required: false, schema: { type: boolean } }
+      responses:
+        '204': { description: Change applied }
+        '403': { description: Access denied }
+    delete:
+      servers:
+        - url: http://localhost:8081
+      tags: [Directory]
+      summary: Remove a direct FreeIPA group member
+      operationId: removeFreeIPAGroupMember
+      parameters:
+        - { name: group, in: query, required: true, schema: { type: string } }
+        - { name: memberDn, in: query, required: true, schema: { type: string } }
+      responses:
+        '204': { description: Change applied }
+        '403': { description: Access denied }
+  /api/openldap/users:
+    get:
+      servers:
+        - url: http://localhost:8081
+      tags: [Directory]
+      summary: Search OpenLDAP users
+      operationId: searchOpenLDAPUsers
+      parameters:
+        - { name: query, in: query, required: false, schema: { type: string } }
+      responses:
+        '200':
+          description: Directory entries and a flag indicating that the search limit was reached
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DirectorySearchResult' }
+  /api/openldap/groups:
+    get:
+      servers:
+        - url: http://localhost:8081
+      tags: [Directory]
+      summary: Search OpenLDAP groups
+      operationId: searchOpenLDAPGroups
+      parameters:
+        - { name: query, in: query, required: false, schema: { type: string } }
+      responses:
+        '200':
+          description: Directory entries and a flag indicating that the search limit was reached
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DirectorySearchResult' }
+  /api/openldap/groups/members:
+    get:
+      servers:
+        - url: http://localhost:8081
+      tags: [Directory]
+      summary: List direct OpenLDAP group members
+      operationId: listOpenLDAPGroupMembers
+      parameters:
+        - { name: group, in: query, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: Direct member distinguished names
+          content:
+            application/json:
+              schema: { type: array, items: { type: string } }
   /api/ldap/search:
     post:
       servers:
@@ -403,6 +532,20 @@ components:
         scopes:
           type: array
           items: { type: string }
+    DirectorySearchResult:
+      type: object
+      required: [entries, limitReached]
+      properties:
+        entries:
+          type: array
+          items:
+            type: object
+            properties:
+              name: { type: string }
+              displayName: { type: [string, 'null'] }
+              detail: { type: [string, 'null'] }
+              disabled: { type: [boolean, 'null'] }
+        limitReached: { type: boolean }
     LoginRequest:
       type: object
       required: [username, password]

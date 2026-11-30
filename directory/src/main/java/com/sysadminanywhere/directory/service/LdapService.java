@@ -1,6 +1,7 @@
 package com.sysadminanywhere.directory.service;
 
 import com.sysadminanywhere.common.PageResponse;
+import com.sysadminanywhere.common.directory.DirectoryProvider;
 import com.sysadminanywhere.common.directory.dto.AuditDto;
 import com.sysadminanywhere.common.directory.dto.EntryDto;
 import com.sysadminanywhere.common.directory.dto.JwtResponse;
@@ -23,9 +24,13 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.authentication.AuthenticationServiceException;
+import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.io.IOException;
 import java.net.InetAddress;
@@ -59,6 +64,11 @@ public class LdapService {
     private final UserConnectionManager userConnectionManager;
     private final ChangeJournalService changeJournalService;
     private final LdapRolePolicy rolePolicy;
+    private final FreeIpaProfile freeIpa;
+    private final OpenLdapProfile openLdap;
+
+    @org.springframework.beans.factory.annotation.Value("${directory.freeipa.reader-group-dns}")
+    private String freeIpaReaderGroupDns;
 
     @org.springframework.beans.factory.annotation.Value("${ldap.host.server:localhost}")
     private String ldapHost;
@@ -95,16 +105,29 @@ public class LdapService {
                        VaultService vaultService,
                        UserConnectionManager userConnectionManager,
                        ChangeJournalService changeJournalService,
-                       LdapRolePolicy rolePolicy) {
+                       LdapRolePolicy rolePolicy,
+                       FreeIpaProfile freeIpa,
+                       OpenLdapProfile openLdap,
+                       @org.springframework.beans.factory.annotation.Value("${directory.provider}") DirectoryProvider provider) {
 
         this.jwtService = jwtService;
         this.vaultService = vaultService;
         this.userConnectionManager = userConnectionManager;
         this.changeJournalService = changeJournalService;
         this.rolePolicy = rolePolicy;
+        this.freeIpa = freeIpa;
+        this.openLdap = openLdap;
 
-        domainEntry = getRootDse();
-        baseDn = new Dn(domainEntry.get("rootdomainnamingcontext").get().getString());
+        if (freeIpa.enabled()) {
+            domainEntry = null;
+            baseDn = freeIpa.baseDn();
+        } else if (provider == DirectoryProvider.AD) {
+            domainEntry = getRootDse();
+            baseDn = new Dn(domainEntry.get("rootdomainnamingcontext").get().getString());
+        } else {
+            domainEntry = null;
+            baseDn = new Dn();
+        }
         defaultNamingContext = baseDn.getName();
         domainName = defaultNamingContext.toUpperCase().replace("DC=", "").replace(",", ".").toLowerCase();
     }
@@ -854,6 +877,8 @@ public class LdapService {
     @SneakyThrows
     public JwtResponse authenticate(String username, String password, String service) {
         String serviceContext = normalizeService(service);
+        if (freeIpa.enabled()) return authenticateFreeIpa(username, password, serviceContext);
+        if (openLdap.enabled()) return authenticateOpenLdap(username, password, serviceContext);
 
         return execute(conn -> {
             conn.bind(userConnectionManager.createBindRequest(username, password));
@@ -864,6 +889,103 @@ public class LdapService {
             String jwt = jwtService.generateToken(username, roles, serviceContext, groups);
             return new JwtResponse(jwt, username, roles);
         });
+    }
+
+    private JwtResponse authenticateFreeIpa(String login, String password, String service) {
+        String username = freeIpa.username(login);
+        if (password == null || password.isBlank() || !service.matches("[a-z0-9_-]{1,64}")) {
+            throw new BadCredentialsException("Invalid FreeIPA credentials");
+        }
+
+        try {
+            return withConnection(connection -> {
+                Dn dn = freeIpa.userDn(username);
+                bindCatalogUser(connection, dn, password);
+                Entry account = connection.lookup(dn, "memberOf");
+                if (account == null) throw new BadCredentialsException("FreeIPA account is not readable");
+                List<String> roles = rolePolicy.freeIpaRoles(memberOf(account),
+                        freeIpa.groupDn("sysadminanywhere-admins").getName(), freeIpaReaderGroupDns);
+                vaultService.savePassword(service, "freeipa:" + username, password);
+                String jwt = jwtService.generateFreeIpaToken(username, roles, service);
+                return new JwtResponse(jwt, username, roles);
+            });
+        } catch (BadCredentialsException exception) {
+            throw exception;
+        } catch (Exception exception) {
+            throw new AuthenticationServiceException("FreeIPA authentication service unavailable", exception);
+        }
+    }
+
+    private JwtResponse authenticateOpenLdap(String login, String password, String service) {
+        if (password == null || password.isBlank() || !service.matches("[a-z0-9_-]{1,64}")) {
+            throw new BadCredentialsException("Invalid OpenLDAP credentials");
+        }
+        try {
+            return withConnection(connection -> {
+                Dn requestedDn = openLdap.userDn(login);
+                bindCatalogUser(connection, requestedDn, password);
+                Entry account = connection.lookup(requestedDn, "objectClass");
+                String username = openLdap.accountName(account);
+                List<String> roles = openLdap.roles(connection, account.getDn());
+                vaultService.savePassword(service, openLdapPasswordKey(username), password);
+                return new JwtResponse(jwtService.generateOpenLdapToken(username, roles, service), username, roles);
+            });
+        } catch (BadCredentialsException exception) {
+            throw exception;
+        } catch (Exception exception) {
+            throw new AuthenticationServiceException("OpenLDAP authentication service unavailable", exception);
+        }
+    }
+
+    private void bindCatalogUser(LdapConnection connection, Dn dn, String password) throws LdapException {
+        BindResponse response = connection.bind(userConnectionManager.createBindRequest(dn.getName(), password));
+        ResultCodeEnum result = response.getLdapResult().getResultCode();
+        if (result == ResultCodeEnum.INVALID_CREDENTIALS || result == ResultCodeEnum.UNWILLING_TO_PERFORM) {
+            throw new BadCredentialsException("Invalid LDAP credentials");
+        }
+        if (result != ResultCodeEnum.SUCCESS || !connection.isAuthenticated()) {
+            throw new AuthenticationServiceException("LDAP bind failed: " + result);
+        }
+    }
+
+    <T> T executeAsCatalogUser(LdapConnectionOperation<T> operation) {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        String service = authentication.getDetails() instanceof String details ? details : null;
+        String username = authentication.getName();
+
+        try {
+            String password = openLdap.enabled()
+                    ? catalogPassword(service, openLdapPasswordKey(username)) : freeIpaPassword(service, username);
+            return withConnection(connection -> {
+                Dn dn = openLdap.enabled() ? openLdap.userDn(username) : freeIpa.userDn(username);
+                bindCatalogUser(connection, dn, password);
+                return operation.execute(connection);
+            });
+        } catch (BadCredentialsException exception) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Sign in to the directory again", exception);
+        } catch (ResponseStatusException exception) {
+            throw exception;
+        } catch (Exception exception) {
+            log.warn("LDAP directory request failed", exception);
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "LDAP directory unavailable", exception);
+        }
+    }
+
+    String freeIpaPassword(String service, String username) {
+        return catalogPassword(service, "freeipa:" + username);
+    }
+
+    private String catalogPassword(String service, String key) {
+        String password = vaultService.getPassword(normalizeService(service), key);
+        if (password == null || password.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Sign in to the directory again");
+        }
+        return password;
+    }
+
+    private static String openLdapPasswordKey(String username) {
+        return "openldap:" + Base64.getUrlEncoder().withoutPadding()
+                .encodeToString(username.getBytes(StandardCharsets.UTF_8));
     }
 
     private Entry findBoundAccount(LdapConnection connection, String username) throws Exception {
@@ -903,25 +1025,28 @@ public class LdapService {
         return groups;
     }
 
-    private String escapeFilterValue(String value) {
+    static String escapeFilterValue(String value) {
         return value.replace("\\", "\\5c").replace("*", "\\2a")
                 .replace("(", "\\28").replace(")", "\\29").replace("\u0000", "\\00");
     }
 
     private <T> T execute(LdapConnectionOperation<T> operation) {
-        LdapConnection connection = null;
         try {
-            connection = new LdapNetworkConnection(userConnectionManager.createSpecificConfig());
-            return operation.execute(connection);
+            return withConnection(operation);
         } catch (Exception e) {
             throw new RuntimeException("Could not create connection", e);
+        }
+    }
+
+    private <T> T withConnection(LdapConnectionOperation<T> operation) throws Exception {
+        LdapConnection connection = new LdapNetworkConnection(userConnectionManager.createSpecificConfig());
+        try {
+            return operation.execute(connection);
         } finally {
-            if (connection != null) {
-                try {
-                    closeConnection(connection);
-                } catch (IOException e) {
-                    log.error("Failed to close LDAP connection", e);
-                }
+            try {
+                closeConnection(connection);
+            } catch (IOException e) {
+                log.error("Failed to close LDAP connection", e);
             }
         }
     }

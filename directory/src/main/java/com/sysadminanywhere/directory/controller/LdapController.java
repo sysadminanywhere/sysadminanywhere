@@ -16,6 +16,8 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.authentication.AuthenticationServiceException;
+import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -298,6 +300,13 @@ public class LdapController {
             log.info("User authenticated successfully: {}", loginRequest.getUsername());
             return ResponseEntity.ok(response);
 
+        } catch (BadCredentialsException e) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                    .body(Map.of("error", "Invalid username or password"));
+        } catch (AuthenticationServiceException e) {
+            log.warn("Directory authentication service unavailable", e);
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                    .body(Map.of("error", "Directory service unavailable"));
         } catch (Exception e) {
             log.error("Error during authentication", e);
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)

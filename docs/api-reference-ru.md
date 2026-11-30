@@ -16,7 +16,7 @@ OpenAPI-примеры находятся в [ai-openapi.yaml](ai-openapi.yaml).
 
 ## Аутентификация
 
-Получите JWT в Directory Service, передав учётные данные Active Directory:
+В режиме AD, FreeIPA или OpenLDAP получите JWT в сервисе Directory с учётной записью настроенного каталога:
 
 ```http
 POST http://localhost:8081/api/ldap/authenticate
@@ -43,6 +43,20 @@ Authorization: Bearer <token>
 | `incidents:write` | Создание, обновление и закрытие инцидентов |
 
 Срок API-токена — от 1 до 365 дней (по умолчанию 30). Каталог хранит только SHA-256-отпечаток токена; целиком секрет возвращается только при создании. Сервисы проверяют статус токена в Directory Service, поэтому отзыв действует сразу.
+
+## Эндпоинты FreeIPA и OpenLDAP
+
+Используйте префикс `/api/freeipa` или `/api/openldap` для настроенного каталога. Чтение доступно по JWT с ролью `ROLE_READER`. Для изменений в FreeIPA дополнительно нужны роль `ROLE_ADMIN` и соответствующие права в FreeIPA.
+
+| Метод и путь после префикса каталога | Параметры |
+| --- | --- |
+| `GET /users`, `GET /groups` | Необязательный `query`. Возвращает `entries` и `limitReached`. |
+| `GET /groups/members` | `group`. Возвращает список DN прямых участников. |
+| `PUT /users/status` (FreeIPA) | `username`, `disabled` |
+| `PUT /groups/members` (FreeIPA) | `group`, `member`, необязательный `nestedGroup` |
+| `DELETE /groups/members` (FreeIPA) | `group`, `memberDn` |
+
+В режиме Microsoft Entra ID пользователи входят через основное приложение и просматривают каталог с делегированным доступом к Microsoft Graph. Вход через LDAP API в этом режиме недоступен. Примеры ниже относятся к Active Directory.
 
 ## Примеры
 

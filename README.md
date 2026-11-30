@@ -1,18 +1,27 @@
 # Sysadmin Anywhere
 
 ![GitHub Actions Workflow Status](https://img.shields.io/github/actions/workflow/status/sysadminanywhere/sysadminanywhere/maven.yml)
-![Static Badge](https://img.shields.io/badge/version-5.2.0-blue)
+![Static Badge](https://img.shields.io/badge/version-5.3.0-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 ![Java](https://img.shields.io/badge/java-21-orange)
 ![Spring Boot](https://img.shields.io/badge/spring%20boot-4-brightgreen)
 
-A comprehensive web-based Active Directory management platform that provides a unified interface for simplifying administrative tasks across your network infrastructure.
+A self-hosted web application for managing Microsoft Active Directory, working with FreeIPA, and browsing OpenLDAP or Microsoft Entra ID.
 
 ![Sysadmin Screenshot](images/screen.png)
 
 ## 🚀 Overview
 
-Sysadmin Anywhere is a powerful Spring Boot + Vaadin application designed for system administrators who need centralized control over their Active Directory environment. It combines modern web technologies with robust AD management capabilities to deliver an intuitive, feature-rich administration experience.
+Sysadmin Anywhere is a Spring Boot and Vaadin application. Set one directory provider per deployment. Users sign in through that provider, and the workspace shows the pages and actions available for it and their application role.
+
+| Provider | Available workspace |
+| --- | --- |
+| Microsoft Active Directory (default) | Directory administration, domain and security audit, Windows inventory, incidents, reports and integrations |
+| FreeIPA | Search users and groups and view direct members. Administrators with FreeIPA permissions can enable or disable accounts and change direct group membership. |
+| OpenLDAP | Read-only search for users and groups and browsing of direct members. |
+| Microsoft Entra ID | Microsoft sign-in and read-only browsing of users, groups and direct members through Microsoft Graph. |
+
+See [Environment configuration](#environment-configuration) to choose a provider.
 
 ## ✨ Key Features
 
@@ -100,7 +109,7 @@ Full multi-language support with professional translations:
 - **Directory Integration**: Apache Directory API 2.1.9
 - **Build Tool**: Maven
 - **Architecture**: Modular multi-module Maven project
-- **Security**: Spring Security with AD integration
+- **Security**: Spring Security with directory authentication or Microsoft Entra ID OpenID Connect
 - **Caching**: Spring Cache for performance optimization
 - **Dashboard**: Directory totals and lightweight distribution charts appear first; domain health, security audit, account state, inventory health and software-license cards load afterward. Directory, health and audit snapshots are reused for up to one minute. Refresh requests fresh values, and each card links to its detailed page.
 
@@ -133,8 +142,8 @@ SysadminAnywhere/
 ### Prerequisites
 
 - Docker and Docker Compose
-- Active Directory domain access
-- Windows environment (recommended)
+- Access to one supported directory. For Microsoft Entra ID, use an application registration in your tenant.
+- Windows computers and a domain account with WMI access for AD inventory and remote operations
 
 ### Production Deployment (Recommended)
 
@@ -153,11 +162,12 @@ See the [upgrade and recovery guide](docs/upgrade-and-recovery.md) before upgrad
    cp docker/prod/.env.example docker/prod/.env
    # Edit docker/prod/.env with your configuration
    ```
+   Set `DIRECTORY_PROVIDER` and the connection settings for your directory. See [Environment configuration](#environment-configuration).
 
 3. **Start all services**
    ```bash
    cd docker/prod
-   docker-compose up -d
+   docker compose up -d
    ```
 
 4. **Access the services**
@@ -170,7 +180,7 @@ See the [upgrade and recovery guide](docs/upgrade-and-recovery.md) before upgrad
 The production deployment includes the following services:
 
 - **sysadminanywhere** - Main web application (Port 8080)
-- **directory** - Active Directory integration service
+- **directory** - LDAP authentication and directory operations for Active Directory, FreeIPA and OpenLDAP
 - **inventory** - Hardware/software inventory service  
 - **incident** - Incident management service
 - **db** - PostgreSQL database
@@ -263,6 +273,61 @@ For Docker, mount the truststore into the `directory` container and set
 Keep `LDAP_VERIFY_CERTIFICATE=false` only for isolated legacy environments: trust-any mode is vulnerable to man-in-the-middle attacks.
 
 LDAP login now grants `ROLE_READER` by default. A direct member of `CN=Domain Admins,CN=Users,<domain base DN>` also receives `ROLE_ADMIN`. Override administrator group DNs with `LDAP_ADMIN_GROUP_DNS` (semicolon-separated) or grant exact login names through `LDAP_ADMIN_USERS` (comma-separated). Admin access is required for directory changes, automation, settings, API tokens, and remote commands. Readers can browse directory objects, inventory, incidents, and reports. Group membership is read at login; sign in again after changing it. For the inventory scan account, set `LDAP_WMI_READ_USERS` to its exact login name (for example `readonly`); this permits WMI queries but not remote commands or method invocations. These variables are passed to the Directory container by `docker/prod/docker-compose.yml`.
+
+#### FreeIPA
+
+Choose `DIRECTORY_PROVIDER=FREEIPA` in `docker/prod/.env` to sign in with an existing FreeIPA account. The application opens the FreeIPA users and groups workspace, where both roles can search the directory and view direct group members. Searches display up to 100 matches and prompt users to narrow the query when more results are available.
+
+```dotenv
+DIRECTORY_PROVIDER=FREEIPA
+FREEIPA_BASE_DN=dc=example,dc=test
+LDAP_SERVER=ipa.example.test
+LDAP_PORT=636
+LDAP_USE_SSL=true
+LDAP_VERIFY_CERTIFICATE=true
+LDAP_ADMIN_GROUP_DNS=cn=sysadminanywhere-admins,cn=groups,cn=accounts,dc=example,dc=test
+FREEIPA_READER_GROUP_DNS=cn=sysadminanywhere-readers,cn=groups,cn=accounts,dc=example,dc=test
+```
+
+Use the FreeIPA server's certificate hostname for `LDAP_SERVER` and add the FreeIPA CA to the Directory JVM's truststore using the Docker mount and `JAVA_TOOL_OPTIONS` above. When running the services separately, set `DIRECTORY_PROVIDER` for both `main` and `directory`.
+
+Create the configured groups in FreeIPA and add the accounts that should have access. Sign in with the account's FreeIPA username (`uid`). Group membership is evaluated at sign-in. The example admin group is also the default when `LDAP_ADMIN_GROUP_DNS` is empty. Leave `FREEIPA_READER_GROUP_DNS` empty to grant authenticated FreeIPA users read access, or list the permitted reader group DNs separated by semicolons. Members of an admin group also receive reader access. If you also set the UI's `ALLOWED_GROUPS` option, use application role names such as `ROLE_READER` or `ROLE_ADMIN` in FreeIPA mode. Directory reads use the signed-in user's FreeIPA permissions.
+
+Administrators can enable and disable FreeIPA accounts and manage direct membership of local users and nested groups. The changes use the signed-in account through the FreeIPA HTTPS API, so that account also needs the corresponding privileges in FreeIPA. The Directory service uses `https://<LDAP_SERVER>` by default. Set `FREEIPA_API_URL` to the HTTPS origin if you use a different hostname or port for the API. Its certificate must also be trusted by the Directory JVM. FreeIPA's native policies apply to account and membership changes.
+
+Use the default `AD` provider for Active Directory administration.
+
+#### Microsoft Entra ID
+
+Set `DIRECTORY_PROVIDER=ENTRA_ID` for an installation that uses a single Microsoft Entra ID tenant in the global Microsoft cloud. SysadminAnywhere opens the Microsoft sign-in flow and uses delegated Microsoft Graph access to search users and groups and browse direct group membership. The Entra workspace is read-only.
+
+1. Register a single-tenant **Web** application. Add the redirect URI for the public SysadminAnywhere address, such as `https://sysadmin.example.com/login/oauth2/code/entra`.
+2. Add the delegated Microsoft Graph permissions `User.ReadBasic.All` and `GroupMember.Read.All`, then grant tenant consent.
+3. Create application roles with values `SysadminAnywhere.Reader` and `SysadminAnywhere.Admin` for users and assign users or groups to a role in the enterprise application. Both roles can browse the Entra workspace. The application uses the signed Entra role claim when users sign in.
+4. In `docker/prod/.env`, set `DIRECTORY_PROVIDER=ENTRA_ID`, `ENTRA_TENANT_ID`, `ENTRA_CLIENT_ID`, and `ENTRA_CLIENT_SECRET`. Behind a reverse proxy, set `ENTRA_REDIRECT_URI` to the registered public callback URL. For a separate-services deployment, configure `DIRECTORY_PROVIDER` on both `main` and `directory`. The Entra settings are used by `main`.
+
+If `ALLOWED_USERS` is set, use Entra object IDs. If `ALLOWED_GROUPS` is set, use the local role names `ROLE_READER` and `ROLE_ADMIN`. Actual Graph results depend on the signed-in user's Microsoft Graph access. Graph v1.0 can omit service principals from group membership results, and objects with limited access may appear by ID.
+
+#### OpenLDAP
+
+Set `DIRECTORY_PROVIDER=OPENLDAP` for an OpenLDAP directory with `inetOrgPerson` users and `groupOfNames` groups. User and group entries are direct children of their respective configured bases. Groups use `cn` as their RDN and store direct member DNs in `member`. The read-only workspace supports searching users and groups and reading direct group membership.
+
+```dotenv
+DIRECTORY_PROVIDER=OPENLDAP
+LDAP_SERVER=ldap.example.test
+LDAP_PORT=636
+LDAP_USE_SSL=true
+LDAP_VERIFY_CERTIFICATE=true
+OPENLDAP_USERS_DN=ou=people,dc=example,dc=test
+OPENLDAP_GROUPS_DN=ou=groups,dc=example,dc=test
+OPENLDAP_USER_RDN=uid
+LDAP_ADMIN_GROUP_DNS=cn=sysadminanywhere-admins,ou=groups,dc=example,dc=test
+OPENLDAP_READER_GROUP_DNS=cn=sysadminanywhere-readers,ou=groups,dc=example,dc=test
+```
+
+Use the server's certificate hostname and add its issuing CA to the Directory JVM's truststore when needed. Users sign in with the value of their entry's RDN. Set `OPENLDAP_USER_RDN=cn` if user entries are named by `cn`. For a separate-services deployment, set `DIRECTORY_PROVIDER` on both `main` and `directory`.
+
+Role groups must be direct children of the group base. Enter their DNs separated by semicolons. An admin group grants both roles. Leave the reader groups empty to grant read access to authenticated users. Configure LDAP access so the signed-in user can read their own entry, browse the intended user and group entries, and compare the `member` values of the role groups. Role mapping uses direct membership at sign-in. If `ALLOWED_GROUPS` is set, use `ROLE_READER` or `ROLE_ADMIN`.
 
 The inventory service retries a temporary connection failure to Directory. Configure `DIRECTORY_AUTH_MAX_ATTEMPTS` and `DIRECTORY_AUTH_RETRY_DELAY_MS` if Directory starts more slowly in your environment. A `ConnectException` to `localhost:8081` means the Directory service is not listening at the configured `DIRECTORY_SERVICE` address; start it or point the inventory service to the correct host.
 

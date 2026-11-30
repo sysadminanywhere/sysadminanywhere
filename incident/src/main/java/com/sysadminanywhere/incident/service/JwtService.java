@@ -1,5 +1,6 @@
 package com.sysadminanywhere.incident.service;
 
+import com.sysadminanywhere.common.directory.DirectoryProvider;
 import com.sysadminanywhere.common.directory.dto.ApiTokenIntrospectionResponse;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.Jwts;
@@ -60,6 +61,11 @@ public class JwtService {
                 .build()
                 .parseSignedClaims(token)
                 .getPayload();
+
+        String provider = claims.get("directoryProvider", String.class);
+        if (provider != null && !DirectoryProvider.AD.name().equals(provider)) {
+            throw new SecurityException("Incident management requires an Active Directory token");
+        }
 
         String username = claims.getSubject();
         List<String> roles = claims.get("roles", List.class);

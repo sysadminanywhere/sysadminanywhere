@@ -1,5 +1,6 @@
 package com.sysadminanywhere.directory.service;
 
+import com.sysadminanywhere.common.directory.DirectoryProvider;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.SignatureAlgorithm;
@@ -24,6 +25,20 @@ public class JwtService {
     }
 
     public String generateToken(String username, List<String> roles, String service, List<String> groups) {
+        return generateToken(username, roles, service, groups, DirectoryProvider.AD);
+    }
+
+    public String generateFreeIpaToken(String username, List<String> roles, String service) {
+        // FreeIPA memberOf can contain many internal permissions in addition to user groups.
+        return generateToken(username, roles, service, List.of(), DirectoryProvider.FREEIPA);
+    }
+
+    public String generateOpenLdapToken(String username, List<String> roles, String service) {
+        return generateToken(username, roles, service, List.of(), DirectoryProvider.OPENLDAP);
+    }
+
+    private String generateToken(String username, List<String> roles, String service, List<String> groups,
+                                 DirectoryProvider provider) {
         Key key = Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8));
 
         return Jwts.builder()
@@ -31,6 +46,7 @@ public class JwtService {
                 .claim("roles", roles)
                 .claim("groups", groups)
                 .claim("service", service)
+                .claim("directoryProvider", provider.name())
                 .setIssuedAt(new Date())
                 .setExpiration(new Date(System.currentTimeMillis() + 1000 * 60 * 60))
                 .signWith(key, SignatureAlgorithm.HS256)
@@ -66,12 +82,14 @@ public class JwtService {
         String service = claims.get("service", String.class);
         String tokenType = claims.get("tokenType", String.class);
         List<String> scopes = claims.get("scopes", List.class);
+        String provider = claims.get("directoryProvider", String.class);
 
         return new JwtPrincipal(username, roles == null ? List.of() : roles, service,
-                "api".equals(tokenType), claims.getId(), scopes == null ? List.of() : scopes);
+                "api".equals(tokenType), claims.getId(), scopes == null ? List.of() : scopes,
+                provider == null ? DirectoryProvider.AD : DirectoryProvider.valueOf(provider));
     }
 
     public record JwtPrincipal(String username, List<String> roles, String service,
-                               boolean apiToken, String tokenId, List<String> scopes) {}
+                               boolean apiToken, String tokenId, List<String> scopes, DirectoryProvider provider) {}
 
 }
