@@ -1,5 +1,6 @@
 package com.sysadminanywhere.views.domain;
 
+import com.sysadminanywhere.security.UiAuthorization;
 import com.sysadminanywhere.model.SecurityAuditSnapshot;
 import com.sysadminanywhere.model.SecurityFinding;
 import com.sysadminanywhere.service.IncidentService;
@@ -75,11 +76,13 @@ public class SecurityAuditView extends VerticalLayout implements HasDynamicTitle
         findings.addColumn(SecurityFinding::name).setHeader(message("security_audit_view.name")).setAutoWidth(true);
         findings.addColumn(SecurityFinding::distinguishedName).setHeader(message("security_audit_view.distinguished_name")).setFlexGrow(1);
         findings.addColumn(SecurityFinding::details).setHeader(message("security_audit_view.details")).setFlexGrow(1);
-        findings.addComponentColumn(item -> {
-            Button create = new Button(message("security_audit_view.create_incident"));
-            create.addClickListener(event -> confirmCreateIncident(item));
-            return create;
-        }).setHeader(message("security_audit_view.actions")).setAutoWidth(true);
+        if (UiAuthorization.isAdmin()) {
+            findings.addComponentColumn(item -> {
+                Button create = new Button(message("security_audit_view.create_incident"));
+                create.addClickListener(event -> confirmCreateIncident(item));
+                return create;
+            }).setHeader(message("security_audit_view.actions")).setAutoWidth(true);
+        }
         findings.addThemeVariants(GridVariant.LUMO_NO_BORDER, GridVariant.LUMO_ROW_STRIPES);
         findings.addClassNames(LumoUtility.Border.TOP, LumoUtility.BorderColor.CONTRAST_10);
         findings.setSizeFull();

@@ -1,5 +1,6 @@
 package com.sysadminanywhere.views.domain;
 
+import com.sysadminanywhere.security.UiAuthorization;
 import com.sysadminanywhere.common.directory.model.ComputerEntry;
 import com.sysadminanywhere.common.directory.model.GroupEntry;
 import com.sysadminanywhere.common.directory.model.UserEntry;
@@ -126,7 +127,8 @@ public class DashboardView extends VerticalLayout implements HasDynamicTitle {
         Div section = section(msg("dashboard_view.status_section"));
         Div grid = new Div();
         grid.addClassName("dashboard-status-grid");
-        for (int i = 0; i < 5; i++) {
+        int cardCount = UiAuthorization.isAdmin() ? 5 : 4;
+        for (int i = 0; i < cardCount; i++) {
             Div placeholder = new Div();
             placeholder.addClassName("dashboard-skeleton");
             grid.add(placeholder);
@@ -238,15 +240,17 @@ public class DashboardView extends VerticalLayout implements HasDynamicTitle {
             statusRow(inventoryCard, msg("inventory_health_view.never_scanned"), inventory.neverScannedCount());
         }
 
-        var licenses = inventoryService.getLicenses();
-        long licenseIssues = licenses.stream().filter(license -> license.used() > license.purchased()
-                || license.expiresAt() != null && license.expiresAt().isBefore(LocalDate.now())).count();
-        Div licenseCard = statusCard(msg("inventory_licenses_view.title"), licenseIssues > 0 ? "warning" : "ok",
-                licenseIssues > 0 ? msg("domain_health_view.warning") : msg("domain_health_view.healthy"), "inventory/licenses");
-        statusRow(licenseCard, msg("dashboard_view.license_issues"), licenseIssues);
-        statusRow(licenseCard, msg("dashboard_view.license_total"), licenses.size());
-
-        grid.add(domainCard, securityCard, accountsCard, inventoryCard, licenseCard);
+        grid.add(domainCard, securityCard, accountsCard, inventoryCard);
+        if (UiAuthorization.isAdmin()) {
+            var licenses = inventoryService.getLicenses();
+            long licenseIssues = licenses.stream().filter(license -> license.used() > license.purchased()
+                    || license.expiresAt() != null && license.expiresAt().isBefore(LocalDate.now())).count();
+            Div licenseCard = statusCard(msg("inventory_licenses_view.title"), licenseIssues > 0 ? "warning" : "ok",
+                    licenseIssues > 0 ? msg("domain_health_view.warning") : msg("domain_health_view.healthy"), "inventory/licenses");
+            statusRow(licenseCard, msg("dashboard_view.license_issues"), licenseIssues);
+            statusRow(licenseCard, msg("dashboard_view.license_total"), licenses.size());
+            grid.add(licenseCard);
+        }
         section.add(grid);
         return section;
     }

@@ -4,6 +4,7 @@ import com.sysadminanywhere.common.directory.model.UserEntry;
 import com.sysadminanywhere.control.MenuControl;
 import com.sysadminanywhere.domain.MenuHelper;
 import com.sysadminanywhere.security.AuthenticatedUser;
+import com.sysadminanywhere.security.UiAuthorization;
 import com.sysadminanywhere.service.LocaleService;
 import com.sysadminanywhere.service.UsersService;
 import com.sysadminanywhere.views.management.users.UpdateUserDialog;
@@ -161,12 +162,14 @@ public class MeView extends VerticalLayout implements BeforeEnterObserver, MenuC
     @Override
     public MenuBar getMenu() {
         MenuBar menuBar = new MenuBar();
-        MenuHelper.createIconItem(menuBar, "/icons/pencil.svg", getMessage("common.edit"), event -> {
-            updateDialog().open();
-        });
-        MenuHelper.createIconItem(menuBar, "/icons/portrait.svg", getMessage("me_view.photo"), event -> {
-            updatePhotoDialog().open();
-        });
+        if (UiAuthorization.isAdmin() && user != null) {
+            MenuHelper.createIconItem(menuBar, "/icons/pencil.svg", getMessage("common.edit"), event -> {
+                updateDialog().open();
+            });
+            MenuHelper.createIconItem(menuBar, "/icons/portrait.svg", getMessage("me_view.photo"), event -> {
+                updatePhotoDialog().open();
+            });
+        }
         MenuHelper.createIconItem(menuBar, "/icons/sign-out.svg", getMessage("me_view.sign_out"), event -> {
             authenticatedUser.logout();
         });

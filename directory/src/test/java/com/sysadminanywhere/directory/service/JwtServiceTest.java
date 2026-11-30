@@ -1,5 +1,6 @@
 package com.sysadminanywhere.directory.service;
 
+import com.sysadminanywhere.common.directory.DirectoryProvider;
 import com.sysadminanywhere.directory.service.JwtService.JwtPrincipal;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -36,6 +37,19 @@ class JwtServiceTest {
         JwtPrincipal principal = jwtService.parseAndValidate(token);
         
         assertEquals("admin", principal.username());
+        assertEquals(DirectoryProvider.AD, principal.provider());
+    }
+
+    @Test
+    void freeIpaTokenIdentifiesItsDirectoryProviderAndRoles() {
+        JwtService jwtService = new JwtService();
+        ReflectionTestUtils.setField(jwtService, "secret", secret);
+
+        String token = jwtService.generateFreeIpaToken("admin", List.of("ROLE_READER", "ROLE_ADMIN"), "main");
+        JwtPrincipal principal = jwtService.parseAndValidate(token);
+
+        assertEquals(DirectoryProvider.FREEIPA, principal.provider());
+        assertEquals(List.of("ROLE_READER", "ROLE_ADMIN"), principal.roles());
     }
 
     @Test

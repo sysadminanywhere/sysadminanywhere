@@ -3,6 +3,7 @@ package com.sysadminanywhere.directory.service;
 import org.apache.directory.api.ldap.model.exception.LdapException;
 import org.apache.directory.api.ldap.model.name.Dn;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.stereotype.Component;
 
 import java.util.Arrays;
@@ -39,12 +40,26 @@ public class LdapRolePolicy {
         return List.of("ROLE_READER");
     }
 
+    List<String> freeIpaRoles(Collection<String> groups, String defaultAdminGroupDn, String readerGroupDns) {
+        List<String> adminGroups = configuredAdminGroupDns.isEmpty() ? List.of(defaultAdminGroupDn) : configuredAdminGroupDns;
+        if (matchesGroup(groups, adminGroups)) return List.of("ROLE_READER", "ROLE_ADMIN");
+
+        List<String> readerGroups = Arrays.stream(readerGroupDns.split(";"))
+                .map(String::trim).filter(value -> !value.isEmpty()).toList();
+        if (readerGroups.isEmpty() || matchesGroup(groups, readerGroups)) return List.of("ROLE_READER");
+        throw new BadCredentialsException("FreeIPA account has no application role");
+    }
+
     public boolean isAdmin(String username, Collection<String> memberOf, String baseDn) {
         if (username != null && adminUsers.contains(username.toLowerCase(Locale.ROOT))) return true;
         if (memberOf == null || memberOf.isEmpty()) return false;
         List<String> adminGroups = configuredAdminGroupDns.isEmpty()
                 ? List.of("CN=Domain Admins,CN=Users," + baseDn) : configuredAdminGroupDns;
-        for (String group : memberOf) {
+        return matchesGroup(memberOf, adminGroups);
+    }
+
+    private boolean matchesGroup(Collection<String> groups, Collection<String> adminGroups) {
+        for (String group : groups) {
             for (String adminGroup : adminGroups) {
                 if (sameDn(group, adminGroup)) return true;
             }

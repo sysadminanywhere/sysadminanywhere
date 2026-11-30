@@ -57,10 +57,18 @@ services:
       - n8n_data:/home/node/.n8n
 
   directory:
-    image: sysadminanywhere/directory:${SYSADMINANYWHERE_VERSION:-5.2.0}
+    image: sysadminanywhere/directory:${SYSADMINANYWHERE_VERSION:-5.3.0}
     container_name: directory
     environment:
-      PORT: 8080
+      SERVER_PORT: 8080
+      DIRECTORY_PROVIDER: ${DIRECTORY_PROVIDER:-AD}
+      FREEIPA_BASE_DN: ${FREEIPA_BASE_DN:-}
+      FREEIPA_READER_GROUP_DNS: ${FREEIPA_READER_GROUP_DNS:-}
+      FREEIPA_API_URL: ${FREEIPA_API_URL:-}
+      OPENLDAP_USERS_DN: ${OPENLDAP_USERS_DN:-}
+      OPENLDAP_GROUPS_DN: ${OPENLDAP_GROUPS_DN:-}
+      OPENLDAP_USER_RDN: ${OPENLDAP_USER_RDN:-uid}
+      OPENLDAP_READER_GROUP_DNS: ${OPENLDAP_READER_GROUP_DNS:-}
       LDAP_SERVER: ${LDAP_SERVER}
       LDAP_PORT: ${LDAP_PORT}
       LDAP_USE_SSL: ${LDAP_USE_SSL}
@@ -82,7 +90,7 @@ services:
       - directory_change_journal:/data
 
   inventory:
-    image: sysadminanywhere/inventory:${SYSADMINANYWHERE_VERSION:-5.2.0}
+    image: sysadminanywhere/inventory:${SYSADMINANYWHERE_VERSION:-5.3.0}
     container_name: inventory
     environment:
       PORT: 8080
@@ -109,7 +117,7 @@ services:
     restart: unless-stopped
 
   incident:
-    image: sysadminanywhere/incident:${SYSADMINANYWHERE_VERSION:-5.2.0}
+    image: sysadminanywhere/incident:${SYSADMINANYWHERE_VERSION:-5.3.0}
     container_name: incident
     environment:
       PORT: 8080
@@ -135,11 +143,16 @@ services:
     restart: unless-stopped
 
   sysadminanywhere:
-    image: sysadminanywhere/sysadminanywhere:${SYSADMINANYWHERE_VERSION:-5.2.0}
+    image: sysadminanywhere/sysadminanywhere:${SYSADMINANYWHERE_VERSION:-5.3.0}
     container_name: sysadminanywhere
     ports:
       - "8080:8080"
     environment:
+      DIRECTORY_PROVIDER: ${DIRECTORY_PROVIDER:-AD}
+      ENTRA_TENANT_ID: ${ENTRA_TENANT_ID:-}
+      ENTRA_CLIENT_ID: ${ENTRA_CLIENT_ID:-}
+      ENTRA_CLIENT_SECRET: ${ENTRA_CLIENT_SECRET:-}
+      ENTRA_REDIRECT_URI: ${ENTRA_REDIRECT_URI:-}
       DB_ADDRESS: db
       DB_PORT: 5432
       DB_BASE: ${DB_NAME:-sysadminanywhere}

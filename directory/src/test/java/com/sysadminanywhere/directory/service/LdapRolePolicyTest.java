@@ -1,10 +1,12 @@
 package com.sysadminanywhere.directory.service;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.security.authentication.BadCredentialsException;
 
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class LdapRolePolicyTest {
     private static final String BASE_DN = "DC=example,DC=com";
@@ -43,5 +45,29 @@ class LdapRolePolicyTest {
     void wmiReaderCannotBecomeAdmin() {
         LdapRolePolicy policy = new LdapRolePolicy("", "", "readonly");
         assertEquals(List.of("ROLE_READER", "ROLE_WMI_READER"), policy.roles("READONLY", List.of(), BASE_DN));
+    }
+
+    @Test
+    void freeIpaUsesGroupMembershipForAdministratorRole() {
+        LdapRolePolicy policy = new LdapRolePolicy("", "alice", "alice");
+        String administrators = "cn=sysadminanywhere-admins,cn=groups,cn=accounts," + BASE_DN;
+
+        assertEquals(List.of("ROLE_READER"), policy.freeIpaRoles(List.of(), administrators, ""));
+        assertEquals(List.of("ROLE_READER", "ROLE_ADMIN"),
+                policy.freeIpaRoles(List.of(administrators), administrators, ""));
+    }
+
+    @Test
+    void freeIpaReaderGroupRestrictionAllowsAdministratorsAndReadersOnly() {
+        String administrators = "cn=delegated-admins,cn=groups,cn=accounts," + BASE_DN;
+        String readers = "cn=directory-readers,cn=groups,cn=accounts," + BASE_DN;
+        String defaultAdmin = "cn=sysadminanywhere-admins,cn=groups,cn=accounts," + BASE_DN;
+        LdapRolePolicy policy = new LdapRolePolicy(administrators, "", "");
+
+        assertEquals(List.of("ROLE_READER"), policy.freeIpaRoles(List.of(readers), defaultAdmin, readers));
+        assertEquals(List.of("ROLE_READER", "ROLE_ADMIN"),
+                policy.freeIpaRoles(List.of(administrators), defaultAdmin, readers));
+        assertThrows(BadCredentialsException.class,
+                () -> policy.freeIpaRoles(List.of(defaultAdmin), defaultAdmin, readers));
     }
 }

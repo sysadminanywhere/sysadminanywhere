@@ -9,6 +9,7 @@ import com.sysadminanywhere.common.inventory.model.ComputerPatchStatus;
 import com.sysadminanywhere.common.incident.model.IncidentItem;
 import com.sysadminanywhere.common.incident.model.IncidentStatus;
 import com.sysadminanywhere.common.incident.model.Severity;
+import com.sysadminanywhere.security.UiAuthorization;
 import com.sysadminanywhere.service.IncidentService;
 import com.sysadminanywhere.service.InventoryService;
 import com.sysadminanywhere.service.LocaleService;
@@ -36,7 +37,6 @@ import com.vaadin.flow.server.StreamResource;
 import com.vaadin.flow.theme.lumo.LumoUtility;
 import jakarta.annotation.security.RolesAllowed;
 import org.springframework.context.MessageSource;
-import org.springframework.security.core.context.SecurityContextHolder;
 
 import java.time.format.DateTimeFormatter;
 import java.time.LocalDateTime;
@@ -106,9 +106,7 @@ public class InventoryHealthView extends VerticalLayout implements HasDynamicTit
         refresh.addThemeVariants(ButtonVariant.LUMO_TERTIARY);
         Button startScan = new Button(message("inventory_health_view.start_scan"), event -> startScan());
         startScan.addThemeVariants(ButtonVariant.LUMO_PRIMARY);
-        startScan.setVisible(SecurityContextHolder.getContext().getAuthentication() != null
-                && SecurityContextHolder.getContext().getAuthentication().getAuthorities().stream()
-                .anyMatch(authority -> "ROLE_ADMIN".equals(authority.getAuthority())));
+        startScan.setVisible(UiAuthorization.isAdmin());
         scanSelected.setText(message("inventory_health_view.scan_selected"));
         scanSelected.addThemeVariants(ButtonVariant.LUMO_TERTIARY);
         scanSelected.setVisible(startScan.isVisible());
@@ -174,11 +172,13 @@ public class InventoryHealthView extends VerticalLayout implements HasDynamicTit
                 .setHeader(message("inventory_health_view.scan_result")).setAutoWidth(true);
         grid.addColumn(item -> item.scanError() == null ? "" : item.scanError())
                 .setHeader(message("inventory_health_view.scan_error_details")).setFlexGrow(1);
-        grid.addComponentColumn(item -> {
-            Button create = new Button(message("inventory_health_view.create_incident"));
-            create.addClickListener(event -> confirmCreateIncident(item));
-            return create;
-        }).setHeader(message("inventory_health_view.actions")).setAutoWidth(true);
+        if (UiAuthorization.isAdmin()) {
+            grid.addComponentColumn(item -> {
+                Button create = new Button(message("inventory_health_view.create_incident"));
+                create.addClickListener(event -> confirmCreateIncident(item));
+                return create;
+            }).setHeader(message("inventory_health_view.actions")).setAutoWidth(true);
+        }
         grid.addItemClickListener(event -> {
             if (event.getItem().name() != null) {
                 event.getSource().getUI().ifPresent(ui -> ui.navigate("management/computers/" + event.getItem().name() + "/details"));
@@ -467,10 +467,7 @@ public class InventoryHealthView extends VerticalLayout implements HasDynamicTit
         } else {
             scanStatus.setText(message("inventory_health_view.scan_idle"));
         }
-        cancelScan.setVisible(status != null && status.running()
-                && SecurityContextHolder.getContext().getAuthentication() != null
-                && SecurityContextHolder.getContext().getAuthentication().getAuthorities().stream()
-                .anyMatch(authority -> "ROLE_ADMIN".equals(authority.getAuthority())));
+        cancelScan.setVisible(status != null && status.running() && UiAuthorization.isAdmin());
         scanStatus.getStyle().set("color", "var(--lumo-secondary-text-color)");
     }
 

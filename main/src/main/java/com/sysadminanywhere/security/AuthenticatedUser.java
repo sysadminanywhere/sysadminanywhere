@@ -6,6 +6,7 @@ import com.vaadin.flow.spring.security.AuthenticationContext;
 import java.util.Optional;
 
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.security.core.AuthenticatedPrincipal;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -32,12 +33,13 @@ public class AuthenticatedUser {
 
     @Transactional
     public Optional<User> get() {
-        Optional<String> username = authenticationContext.getAuthenticatedUser(String.class);
-        if (username.isEmpty()) {
-            return Optional.empty();
-        } else {
-            return userRepository.findByUsername(username.get());
-        }
+        return authenticationContext.getAuthenticatedUser(Object.class)
+                .map(principal -> switch (principal) {
+                    case String username -> username;
+                    case AuthenticatedPrincipal user -> user.getName();
+                    default -> null;
+                })
+                .flatMap(userRepository::findByUsername);
     }
 
     public void logout() {

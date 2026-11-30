@@ -1,5 +1,6 @@
 package com.sysadminanywhere.views;
 
+import com.sysadminanywhere.common.directory.DirectoryProvider;
 import com.sysadminanywhere.control.MenuButton;
 import com.sysadminanywhere.control.MenuControl;
 import com.sysadminanywhere.control.OnboardingTour;
@@ -20,6 +21,11 @@ import com.sysadminanywhere.views.inventory.InventoryHealthView;
 import com.sysadminanywhere.views.inventory.InventorySoftwareView;
 import com.sysadminanywhere.views.inventory.InventoryLicensesView;
 import com.sysadminanywhere.views.inventory.InventoryIssuesView;
+import com.sysadminanywhere.views.management.FreeIpaView;
+import com.sysadminanywhere.views.management.EntraView;
+import com.sysadminanywhere.views.management.OpenLdapView;
+import com.sysadminanywhere.views.login.EntraLoginView;
+import com.sysadminanywhere.views.login.LoginView;
 import com.sysadminanywhere.views.management.computers.ComputersView;
 import com.sysadminanywhere.views.management.contacts.ContactsView;
 import com.sysadminanywhere.views.management.container.ContainersView;
@@ -48,6 +54,7 @@ import com.vaadin.flow.component.sidenav.SideNavItem;
 import com.vaadin.flow.router.*;
 import com.vaadin.flow.server.menu.MenuConfiguration;
 import com.vaadin.flow.server.auth.AnonymousAllowed;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.MessageSource;
 
 import java.util.LinkedHashMap;
@@ -83,15 +90,18 @@ public class MainLayout extends AppLayout implements AfterNavigationObserver, Be
 
     private final MessageSource messageSource;
     private final LocaleService localeService;
+    private final DirectoryProvider directoryProvider;
 
     private Locale locale;
     private boolean tourChecked;
     private boolean navigationAdminState;
 
-    public MainLayout(MessageSource messageSource, LocaleService localeService) {
+    public MainLayout(MessageSource messageSource, LocaleService localeService,
+                      @Value("${app.directory.provider}") DirectoryProvider directoryProvider) {
 
         this.messageSource = messageSource;
         this.localeService = localeService;
+        this.directoryProvider = directoryProvider;
 
         setPrimarySection(Section.DRAWER);
         getElement().setAttribute("theme", "teams-nav");
@@ -143,6 +153,28 @@ public class MainLayout extends AppLayout implements AfterNavigationObserver, Be
         }
         mainButtons.clear();
 
+        if (directoryProvider != DirectoryProvider.AD) {
+            Class<? extends Component> workspace = switch (directoryProvider) {
+                case ENTRA_ID -> EntraView.class;
+                case OPENLDAP -> OpenLdapView.class;
+                default -> FreeIpaView.class;
+            };
+            String label = switch (directoryProvider) {
+                case ENTRA_ID -> "Microsoft Entra ID";
+                case OPENLDAP -> "OpenLDAP";
+                default -> "FreeIPA";
+            };
+            managementSubNavs = new SideNav();
+            managementSubNavs.addItem(createSideNavItem(label, workspace));
+            topMenu = new VerticalLayout(createMainButtonItem("main_layout.management",
+                    getMessage("main_layout.management"), workspace, "icons/management.svg"));
+            topMenu.setPadding(false);
+            topMenu.setSpacing(false);
+            topMenu.addClassName("primary-navigation-group");
+            buttons.add(topMenu);
+            return;
+        }
+
         dashboardSubNavs = new SideNav();
         managementSubNavs = new SideNav();
         settingsSubNavs = new SideNav();
@@ -156,7 +188,7 @@ public class MainLayout extends AppLayout implements AfterNavigationObserver, Be
         topMenu.add(createMainButtonItem("main_layout.dashboard", getMessage("main_layout.dashboard"), DashboardView.class, "icons/dashboard.svg"),
                 createMainButtonItem("main_layout.management", getMessage("main_layout.management"), ContainersView.class, "icons/management.svg"),
                 createMainButtonItem("main_layout.incidents", getMessage("main_layout.incidents"), IncidentsView.class, "icons/incident.svg"));
-        if (UiAuthorization.isAdmin()) {
+        if (navigationAdminState) {
             topMenu.add(createMainButtonItem("main_layout.automation", getMessage("main_layout.automation"), AutomationsView.class, "icons/automation.svg"));
         }
         topMenu.add(createMainButtonItem("main_layout.inventory", getMessage("main_layout.inventory"), InventorySoftwareView.class, "icons/inventory.svg"),
@@ -170,8 +202,9 @@ public class MainLayout extends AppLayout implements AfterNavigationObserver, Be
 
         bottomMenu.add(createMainButtonItem("main_layout.account", getMessage("main_layout.account"), MeView.class, "icons/user.svg"));
 
-        bottomMenu.add(createMainButtonItem("main_layout.settings", getMessage("main_layout.settings"),
-                SettingsView.class, "icons/settings.svg"));
+        bottomMenu.add(createMainButtonItem("main_layout.settings",
+                getMessage(navigationAdminState ? "main_layout.settings" : "main_layout.help"),
+                navigationAdminState ? SettingsView.class : HelpView.class, "icons/settings.svg"));
 
         bottomMenu.setHeightFull();
         bottomMenu.setMargin(false);
@@ -197,9 +230,9 @@ public class MainLayout extends AppLayout implements AfterNavigationObserver, Be
                 createSideNavItem(getMessage("main_layout.printers"), PrintersView.class),
                 createSideNavItem(getMessage("main_layout.contacts"), ContactsView.class));
 
-        settingsSubNavs.addItem(createSideNavItem(getMessage("main_layout.settings"), SettingsView.class));
-        if (UiAuthorization.isAdmin()) {
-            settingsSubNavs.addItem(createSideNavItem(getMessage("main_layout.api_tokens"), ApiTokensView.class),
+        if (navigationAdminState) {
+            settingsSubNavs.addItem(createSideNavItem(getMessage("main_layout.settings"), SettingsView.class),
+                    createSideNavItem(getMessage("main_layout.api_tokens"), ApiTokensView.class),
                     createSideNavItem(getMessage("main_layout.webhooks"), WebhooksView.class),
                     createSideNavItem(getMessage("main_layout.dependencies"), DependencyHealthView.class));
         }
@@ -236,6 +269,35 @@ public class MainLayout extends AppLayout implements AfterNavigationObserver, Be
 
     @Override
     public void beforeEnter(BeforeEnterEvent event) {
+        String path = event.getLocation().getPath();
+        if (directoryProvider == DirectoryProvider.ENTRA_ID) {
+            if ("login".equals(path)) {
+                event.forwardTo(EntraLoginView.class);
+                return;
+            }
+            if (!EntraView.ROUTE.equals(path) && !"entra-login".equals(path)) {
+                event.forwardTo(EntraView.class);
+                return;
+            }
+        } else if ("entra-login".equals(path)) {
+            event.forwardTo(LoginView.class);
+            return;
+        }
+        if (directoryProvider == DirectoryProvider.FREEIPA
+                && !FreeIpaView.ROUTE.equals(path) && !"login".equals(path)) {
+            event.forwardTo(FreeIpaView.class);
+            return;
+        }
+        if (directoryProvider == DirectoryProvider.OPENLDAP
+                && !OpenLdapView.ROUTE.equals(path) && !"login".equals(path)) {
+            event.forwardTo(OpenLdapView.class);
+            return;
+        }
+        if (directoryProvider == DirectoryProvider.AD && (FreeIpaView.ROUTE.equals(path) || EntraView.ROUTE.equals(path)
+                || OpenLdapView.ROUTE.equals(path))) {
+            event.forwardTo(DashboardView.class);
+            return;
+        }
         if (!locale.equals(localeService.getCurrentLocale())) {
             locale = localeService.getCurrentLocale();
             addNavigation();
@@ -248,17 +310,21 @@ public class MainLayout extends AppLayout implements AfterNavigationObserver, Be
         if (currentAdminState != navigationAdminState) {
             addNavigation();
         }
+        String path = event.getLocation().getPath();
+        boolean signIn = "login".equals(path) || "entra-login".equals(path);
+        if (topMenu != null) topMenu.setVisible(!signIn);
+        if (bottomMenu != null) bottomMenu.setVisible(!signIn);
         viewTitle.setText(getCurrentPageTitle());
 
         menuLayout.removeAll();
 
         Component view = getContent();
-        if (UiAuthorization.isAdmin() && view instanceof MenuControl) {
-            menuLayout.add(((MenuControl) view).getMenu());
+        if (view instanceof MenuControl menu && (currentAdminState || view instanceof MeView)) {
+            menuLayout.add(menu.getMenu());
         }
         updateSubNavBasedOnRoute();
 
-        if (!tourChecked && !"login".equals(event.getLocation().getPath())) {
+        if (directoryProvider == DirectoryProvider.AD && !tourChecked && !signIn) {
             tourChecked = true;
             getUI().ifPresent(ui -> OnboardingTour.openIfNeeded(ui, messageSource, localeService));
         }
@@ -269,11 +335,15 @@ public class MainLayout extends AppLayout implements AfterNavigationObserver, Be
 
             subNav.removeAll();
             String currentRoute = getUI().get().getInternals().getActiveViewLocation().getPath();
+            if ("login".equals(currentRoute) || "entra-login".equals(currentRoute)) {
+                return;
+            }
             String sectionKey = getSectionKey(currentRoute);
             currentTitle = sectionKey;
             mainButtons.forEach((key, button) -> button.selected(key.equals(sectionKey)));
 
-            H4 title = new H4(getMessage(sectionKey));
+            H4 title = new H4(getMessage("main_layout.settings".equals(sectionKey) && !navigationAdminState
+                    ? "main_layout.help" : sectionKey));
             title.addClassName("secondary-navigation-title");
             subNav.add(title);
 

@@ -48,7 +48,7 @@ public class RestClientConfig {
     public ClientHttpRequestInterceptor jwtInterceptor() {
         return (request, body, execution) -> {
             VaadinSession session = VaadinSession.getCurrent();
-            if (session != null) {
+            if (session != null && !request.getURI().getPath().equals("/api/ldap/authenticate")) {
                 String jwt = (String) session.getAttribute("jwt_token");
                 if (jwt != null) {
                     request.getHeaders().add("Authorization", "Bearer " + jwt);
@@ -117,6 +117,14 @@ public class RestClientConfig {
                 .exchangeAdapter(RestClientAdapter.create(directoryServiceRestClient))
                 .build();
         return factory.createClient(AuthServiceClient.class);
+    }
+
+    @Bean
+    public LdapCatalogClient ldapCatalogClient(RestClient directoryServiceRestClient) {
+        return HttpServiceProxyFactory.builder()
+                .exchangeAdapter(RestClientAdapter.create(directoryServiceRestClient))
+                .build()
+                .createClient(LdapCatalogClient.class);
     }
 
     @Bean
