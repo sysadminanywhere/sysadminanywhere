@@ -53,7 +53,7 @@ public class JwtService {
                 .compact();
     }
 
-    public String generateApiToken(String username, String tokenId, List<String> scopes, Date expiresAt) {
+    public String generateApiToken(String username, String tokenId, List<String> scopes, String service, Date expiresAt) {
         Key key = Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8));
         return Jwts.builder()
                 .setId(tokenId)
@@ -61,7 +61,7 @@ public class JwtService {
                 .claim("tokenType", "api")
                 .claim("roles", List.of())
                 .claim("scopes", scopes)
-                .claim("service", "api")
+                .claim("service", service)
                 .setIssuedAt(new Date())
                 .setExpiration(expiresAt)
                 .signWith(key, SignatureAlgorithm.HS256)

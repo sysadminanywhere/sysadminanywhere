@@ -44,7 +44,7 @@ public class ApiTokenService {
         return read().stream().map(TokenRecord::summary).toList();
     }
 
-    public synchronized ApiTokenCreatedResponse create(ApiTokenCreateRequest request, String subject) {
+    public synchronized ApiTokenCreatedResponse create(ApiTokenCreateRequest request, String subject, String service) {
         if (request == null || request.name() == null || request.name().isBlank() || request.name().length() > 100) {
             throw new IllegalArgumentException("Token name must contain 1 to 100 characters");
         }
@@ -62,7 +62,7 @@ public class ApiTokenService {
         LocalDateTime expiresAt = now.plusDays(expiresInDays);
         String id = UUID.randomUUID().toString();
         List<String> scopes = request.scopes().stream().sorted().toList();
-        String token = jwtService.generateApiToken(subject, id, scopes,
+        String token = jwtService.generateApiToken(subject, id, scopes, service,
                 Date.from(expiresAt.atZone(java.time.ZoneId.systemDefault()).toInstant()));
         TokenRecord record = new TokenRecord(id, request.name().trim(), scopes, now, expiresAt,
                 fingerprint(token), false);

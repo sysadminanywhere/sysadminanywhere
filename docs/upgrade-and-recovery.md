@@ -8,11 +8,13 @@ The production Compose file uses one `SYSADMINANYWHERE_VERSION` for all four app
 2. Dump each database in custom format, using your configured PostgreSQL username and database names. By default the databases are `sysadminanywhere`, `inventory`, `incident` and `n8n`. For example, in a shell with binary-safe redirection, run `docker compose exec -T db pg_dump -U postgres -Fc inventory > inventory.dump`.
 3. Archive the named volumes `directory_change_journal`, `report_scheduler_data`, `n8n_data` and `vault_data`. Compose usually prefixes volume names with the project name. For example, use `docker run --rm -v PROJECT_report_scheduler_data:/data:ro postgres:17-alpine tar -C /data -cf - . > report_scheduler_data.tar`. Store the archives, database dumps, Compose configuration and environment securely together. Include any external credential store or mounted configuration that your installation uses. Vault dev mode keeps its state in memory and requires independent provisioning of any required credentials.
 
-## Deploy 5.3.0
+## Deploy 5.4.0
 
-Use the [updated production Compose file](../docker/prod/docker-compose.yml). It passes the directory settings to the application and configures the Directory service to listen on port 8080 inside the Docker network. Merge any local Compose changes and keep your existing environment values. Set `SYSADMINANYWHERE_VERSION=5.3.0`, then run `docker compose pull` and `docker compose up -d`.
+Use the [updated production Compose file](../docker/prod/docker-compose.yml). It passes the directory settings to the application and configures the Directory service to listen on port 8080 inside the Docker network. Merge any local Compose changes and keep your existing environment values. Set `SYSADMINANYWHERE_VERSION=5.4.0`, then run `docker compose pull` and `docker compose up -d`.
 
-The application services adopt an existing 5.0.5 PostgreSQL schema as Flyway version 1, then apply newer migrations. On an empty database Flyway creates the schema from version 1. Hibernate validates the result at startup. For an older installation, use a staging copy to reach 5.0.5 and verify startup before deploying 5.3.0.
+The application services adopt an existing 5.0.5 PostgreSQL schema as Flyway version 1, then apply newer migrations. On an empty database Flyway creates the schema from version 1. Hibernate validates the result at startup. For an older installation, use a staging copy to reach 5.0.5 and verify startup before deploying 5.4.0.
+
+Version 5.4.0 adds a Flyway migration in the main database for personal report presets. Existing schedules are read from the same scheduler volume. For future automatic AD runs, issue a new token with the `directory:read` scope, set `REPORTS_DIRECTORY_API_TOKEN`, and verify a run from the history.
 
 Active Directory remains the default. To use FreeIPA, OpenLDAP or Microsoft Entra ID, follow the provider-specific setup in the [environment configuration](../README.md#environment-configuration). Set the same `DIRECTORY_PROVIDER` on the main and Directory services when deploying them separately.
 
