@@ -16,6 +16,22 @@ class JwtServiceTest {
     private final String secret = "mySecretKeyForJwtTokenGenerationThatIsLongEnough123456789012345678901234567890";
 
     @Test
+    void apiTokenKeepsTheSessionCredentialContextAndOnlyItsExplicitScopes() {
+        JwtService jwtService = new JwtService();
+        ReflectionTestUtils.setField(jwtService, "secret", secret);
+
+        String token = jwtService.generateApiToken("report-user", "token-id", List.of("directory:read"), "main",
+                java.util.Date.from(java.time.Instant.now().plusSeconds(60)));
+        JwtPrincipal principal = jwtService.parseAndValidate(token);
+
+        assertEquals("main", principal.service());
+        assertEquals("report-user", principal.username());
+        assertTrue(principal.apiToken());
+        assertEquals(List.of("directory:read"), principal.scopes());
+        assertTrue(principal.roles().isEmpty());
+    }
+
+    @Test
     void generateToken_shouldCreateValidToken() {
         JwtService jwtService = new JwtService();
         ReflectionTestUtils.setField(jwtService, "secret", secret);

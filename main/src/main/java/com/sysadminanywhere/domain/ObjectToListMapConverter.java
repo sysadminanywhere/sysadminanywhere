@@ -9,16 +9,27 @@ import java.util.*;
 
 public class ObjectToListMapConverter {
 
+    private static final DateTimeFormatter DATE_TIME_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+
     public static List<Map<String, Object>> convertToListMap(List<?> objectList, String[] attributes) {
+        return convert(objectList, attributes, true);
+    }
+
+    public static List<Map<String, Object>> convertToRawListMap(List<?> objectList, String[] attributes) {
+        return convert(objectList, attributes, false);
+    }
+
+    private static List<Map<String, Object>> convert(List<?> objectList, String[] attributes, boolean formatDates) {
         List<Map<String, Object>> result = new ArrayList<>();
 
         if (objectList == null || objectList.isEmpty()) {
             return result;
         }
 
+        Set<String> selected = new HashSet<>(Arrays.asList(attributes));
         for (Object obj : objectList) {
             if (obj != null) {
-                Map<String, Object> fieldMap = convertObjectToMap(obj, attributes);
+                Map<String, Object> fieldMap = convertObjectToMap(obj, selected, formatDates);
                 result.add(fieldMap);
             }
         }
@@ -26,7 +37,7 @@ public class ObjectToListMapConverter {
         return result;
     }
 
-    private static Map<String, Object> convertObjectToMap(Object obj, String[] attributes) {
+    private static Map<String, Object> convertObjectToMap(Object obj, Set<String> attributes, boolean formatDates) {
         Map<String, Object> fieldMap = new HashMap<>();
 
         try {
@@ -34,16 +45,12 @@ public class ObjectToListMapConverter {
             Field[] fields = clazz.getDeclaredFields();
 
             for (Field field : fields) {
+                AD property = field.getAnnotation(AD.class);
+                if (property == null || !attributes.contains(property.name())) continue;
                 field.setAccessible(true);
                 Object value = field.get(obj);
-                AD property = field.getAnnotation(AD.class);
-                if(Arrays.asList(attributes).contains(property.name())) {
-                    if(value instanceof LocalDateTime) {
-                        DateTimeFormatter formatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
-                        value = ((LocalDateTime) value).format(formatter);
-                    }
-                    fieldMap.put(property.name(), value);
-                }
+                if (formatDates && value instanceof LocalDateTime time) value = time.format(DATE_TIME_FORMAT);
+                fieldMap.put(property.name(), value);
             }
         } catch (IllegalAccessException e) {
             throw new RuntimeException("Error", e);

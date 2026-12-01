@@ -83,20 +83,28 @@ public class LdapService {
 
     @Cacheable(value = "maxPwdAge")
     public long getMaxPwdAge() {
-        List<EntryDto> list = search("(objectclass=*)", SearchScope.ONELEVEL);
-        Optional<EntryDto> entry = list.stream().filter(c -> c.getAttributes().get("cn").toString().equalsIgnoreCase("builtin")).findFirst();
-        if (entry.isPresent()) {
-            long result = Long.parseLong(entry.get().getAttributes().get("maxpwdage").toString());
-            return result;
-        }
-        return 0;
+        var search = new SearchDto(getBaseDn(), "(objectClass=domain)", SearchScope.OBJECT.ordinal(), "maxPwdAge");
+        return maxPwdAge(ldapServiceClient.getSearch(search).getBody());
     }
 
     public long getMaxPwdAgeDays() {
-        long maxPwdAgeIntervals = getMaxPwdAge();
-        long maxPwdAgeSeconds = Math.abs(maxPwdAgeIntervals) / 10_000_000L;
-        long maxPwdAgeDays = maxPwdAgeSeconds / (60 * 60 * 24);
-        return maxPwdAgeDays;
+        return passwordAgeDays(getMaxPwdAge());
+    }
+
+    static long maxPwdAge(List<EntryDto> entries) {
+        return Objects.requireNonNull(entries, "Directory returned no password policy response")
+                .stream().map(entry -> getDirectoryAttribute(entry, "maxPwdAge"))
+                .filter(Objects::nonNull).findFirst().map(Long::parseLong).orElse(0L);
+    }
+
+    static long passwordAgeDays(long intervals) {
+        return Math.abs(intervals / 10_000_000L) / 86_400L;
+    }
+
+    static String getDirectoryAttribute(EntryDto entry, String name) {
+        if (entry == null || entry.getAttributes() == null) return null;
+        return entry.getAttributes().entrySet().stream().filter(item -> item.getKey().equalsIgnoreCase(name))
+                .map(item -> Objects.toString(item.getValue(), null)).filter(Objects::nonNull).findFirst().orElse(null);
     }
 
     public List<EntryDto> search(String filter) {

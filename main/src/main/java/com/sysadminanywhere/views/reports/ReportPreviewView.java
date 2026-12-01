@@ -1,274 +1,165 @@
 package com.sysadminanywhere.views.reports;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.sysadminanywhere.common.directory.model.AD;
-import com.sysadminanywhere.common.directory.model.UserEntry;
-import com.sysadminanywhere.common.directory.model.ComputerEntry;
-import com.sysadminanywhere.common.directory.model.GroupEntry;
-import com.sysadminanywhere.common.directory.model.PrinterEntry;
-import com.sysadminanywhere.common.directory.model.ContactEntry;
 import com.sysadminanywhere.model.ReportItem;
-import com.sysadminanywhere.service.*;
+import com.sysadminanywhere.model.ReportParameters;
 import com.sysadminanywhere.service.LocaleService;
+import com.sysadminanywhere.service.ReportGeneratorService;
+import com.sysadminanywhere.service.ReportQueryService;
 import com.vaadin.componentfactory.pdfviewer.PdfViewer;
-import com.vaadin.flow.component.dependency.Uses;
-import com.vaadin.flow.component.icon.Icon;
+import com.vaadin.flow.component.button.Button;
+import com.vaadin.flow.component.grid.Grid;
+import com.vaadin.flow.component.html.Anchor;
+import com.vaadin.flow.component.html.H2;
+import com.vaadin.flow.component.html.Paragraph;
+import com.vaadin.flow.component.html.Span;
+import com.vaadin.flow.component.notification.Notification;
+import com.vaadin.flow.component.orderedlayout.HorizontalLayout;
 import com.vaadin.flow.component.orderedlayout.VerticalLayout;
-import com.vaadin.flow.router.*;
+import com.vaadin.flow.router.BeforeEnterEvent;
+import com.vaadin.flow.router.BeforeEnterObserver;
+import com.vaadin.flow.router.HasDynamicTitle;
+import com.vaadin.flow.router.Route;
 import com.vaadin.flow.server.StreamResource;
+import com.vaadin.flow.spring.security.AuthenticationContext;
 import jakarta.annotation.security.RolesAllowed;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.context.MessageSource;
-import org.springframework.core.io.ClassPathResource;
-import org.springframework.core.io.Resource;
 
-import java.io.*;
-import java.lang.reflect.Field;
-import java.time.ZoneOffset;
-import java.time.ZonedDateTime;
-import java.time.temporal.ChronoUnit;
-import java.util.*;
-import java.util.logging.Logger;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
-import java.util.stream.Collectors;
+import java.io.ByteArrayInputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.Map;
+import java.util.Objects;
 
 @RolesAllowed({"ADMIN", "READER"})
-@Route(value = "reports/report")
-@Uses(Icon.class)
+@Route("reports/report")
 public class ReportPreviewView extends VerticalLayout implements BeforeEnterObserver, HasDynamicTitle {
+    private static final Logger log = LoggerFactory.getLogger(ReportPreviewView.class);
 
-    private static final Logger log = Logger.getLogger(ReportPreviewView.class.getName());
+    private final ReportQueryService reports;
+    private final ReportGeneratorService generator;
+    private final MessageSource messages;
+    private final LocaleService locale;
+    private final AuthenticationContext authentication;
 
-    private String id;
-    private String entry;
-
-    private final ComputersService computersService;
-    private final UsersService usersService;
-    private final GroupsService groupsService;
-    private final PrintersService printersService;
-    private final ContactsService contactsService;
-
-    private final ReportGeneratorService reportGeneratorService;
-    private final MessageSource messageSource;
-    private final LocaleService localeService;
-
-    @Override
-    public void beforeEnter(BeforeEnterEvent event) {
-        Location location = event.getLocation();
-        QueryParameters queryParameters = location.getQueryParameters();
-        Map<String, List<String>> parametersMap = queryParameters.getParameters();
-
-        if (!parametersMap.isEmpty()
-                && parametersMap.containsKey("entry")
-                && parametersMap.containsKey("id")) {
-
-            entry = parametersMap.get("entry").get(0);
-            id = parametersMap.get("id").get(0);
-
-            updateView();
-        }
-    }
-
-    public ReportPreviewView(ComputersService computersService,
-                             UsersService usersService,
-                             GroupsService groupsService,
-                             PrintersService printersService,
-                             ContactsService contactsService,
-                             ReportGeneratorService reportGeneratorService,
-                             MessageSource messageSource,
-                             LocaleService localeService) {
-        this.computersService = computersService;
-        this.usersService = usersService;
-        this.groupsService = groupsService;
-        this.printersService = printersService;
-        this.contactsService = contactsService;
-        this.reportGeneratorService = reportGeneratorService;
-        this.messageSource = messageSource;
-        this.localeService = localeService;
-
+    public ReportPreviewView(ReportQueryService reports, ReportGeneratorService generator,
+                             MessageSource messages, LocaleService locale, AuthenticationContext authentication) {
+        this.reports = reports;
+        this.generator = generator;
+        this.messages = messages;
+        this.locale = locale;
+        this.authentication = authentication;
         setSizeFull();
     }
 
-    private String getMessage(String key) {
-        return messageSource.getMessage(key, null, localeService.getCurrentLocale());
-    }
-
-    private void updateView() {
-
-        ReportItem reportItem = null;
-
+    @Override
+    public void beforeEnter(BeforeEnterEvent event) {
+        removeAll();
+        var query = event.getLocation().getQueryParameters();
+        String entry = query.getSingleParameter("entry").orElse("");
+        String id = query.getSingleParameter("id").orElse("");
         try {
-            Resource resource = new ClassPathResource("reports/" + entry.toLowerCase() + ".json");
-            try (InputStream inputStream = resource.getInputStream();
-                 BufferedReader reader = new BufferedReader(new InputStreamReader(inputStream))) {
-                String json = reader.lines().collect(Collectors.joining("\n"));
-                ReportItem[] reports = new ObjectMapper().readValue(json, ReportItem[].class);
+            ReportItem template = reports.template(entry, id);
+            showReport(entry, template);
+        } catch (RuntimeException exception) {
+            log.warn("Unable to open report {}/{}", entry, id, exception);
+            add(new Span(message("report_parameters.error")));
+        }
+    }
 
-                Optional<ReportItem> item = Arrays.stream(reports).filter(c -> c.getId().equalsIgnoreCase(id)).findFirst();
-                if (item.isPresent()) {
-                    reportItem = item.get();
-                    
-                    // Translate report item
-                    reportItem.setName(getMessage(reportItem.getName()));
-                    reportItem.setDescription(getMessage(reportItem.getDescription()));
-                    String[] translatedNames = new String[reportItem.getNames().length];
-                    for (int i = 0; i < reportItem.getNames().length; i++) {
-                        translatedNames[i] = getMessage(reportItem.getNames()[i]);
-                    }
-                    reportItem.setNames(translatedNames);
-                } else {
-                    return;
-                }
+    private void showReport(String entry, ReportItem template) {
+        ReportParameterFields fields = new ReportParameterFields(this::message, locale.getCurrentLocale());
+        fields.configure(entry, template.getId(), null);
+        VerticalLayout result = new VerticalLayout();
+        result.setPadding(false);
+        result.setSizeFull();
+        Runnable run = () -> {
+            result.removeAll();
+            try {
+                ReportParameters applied = fields.values();
+                var data = reports.query(entry, template, applied, locale.getCurrentLocale());
+                showResult(entry, template.getId(), applied, data, result);
+            } catch (RuntimeException exception) {
+                log.warn("Unable to generate report {}/{}", entry, template.getId(), exception);
+                result.add(new Span(message("report_parameters.error")));
             }
-        } catch (IOException e) {
-            log.warning("Failed to load report configuration: " + entry + ".json — " + e.getMessage());
-            return;
-        }
-
-        byte[] result = null;
-
-        switch (entry.toLowerCase()) {
-            case "computers":
-                result = computerReports(reportItem);
-                break;
-            case "users":
-                result = userReports(reportItem);
-                break;
-            case "groups":
-                result = groupReports(reportItem);
-                break;
-            case "printers":
-                result = printerReports(reportItem);
-                break;
-            case "contacts":
-                result = contactReports(reportItem);
-                break;
-        }
-
-        if (result != null) {
-            byte[] finalResult = result;
-            PdfViewer pdfViewer = new PdfViewer();
-            StreamResource resource = new StreamResource(reportItem.getId() + ".pdf", () -> new ByteArrayInputStream(finalResult));
-            pdfViewer.setSrc(resource);
-            pdfViewer.setSizeFull();
-
-            add(pdfViewer);
-        }
+        };
+        Button apply = new Button(message("report_parameters.apply"), event -> run.run());
+        HorizontalLayout controls = new HorizontalLayout(fields, apply);
+        controls.setAlignItems(Alignment.END);
+        controls.getStyle().set("flex-wrap", "wrap");
+        add(new H2(message(template.getName())), new Paragraph(message(template.getDescription())), controls, result);
+        setFlexGrow(1, result);
+        run.run();
     }
 
-    private byte[] computerReports(ReportItem reportItem) {
-        String[] attributes = getAttributes(reportItem.getColumns(), ComputerEntry.class);
+    private void showResult(String entry, String id, ReportParameters applied,
+                            ReportQueryService.Result data, VerticalLayout result) {
+        Grid<Map<String, Object>> grid = new Grid<>();
+        for (int i = 0; i < data.attributes().length; i++) {
+            String attribute = data.attributes()[i];
+            grid.addColumn(row -> Objects.toString(row.get(attribute), ""))
+                    .setHeader(data.names()[i]).setSortable(true).setResizable(true);
+        }
+        // Grid's default identity uses equals, so wrap equal rows as distinct items.
+        var rows = data.rows();
+        var indexedRows = new java.util.IdentityHashMap<Map<String, Object>, Integer>();
+        for (int i = 0; i < rows.size(); i++) indexedRows.put(rows.get(i), i);
+        grid.setItems(rows).setIdentifierProvider(indexedRows::get);
+        grid.setSizeFull();
 
-        return reportGeneratorService.generateReport(computersService.getAll(reportItem.getFilter(), attributes),
-                reportItem.getName(), reportItem.getDescription(),
-                attributes, reportItem.getNames());
-    }
-
-    private byte[] userReports(ReportItem reportItem) {
-
-        if (reportItem.getFilter().contains("{")) {
-            Pattern pattern = Pattern.compile("\\{([^:}]+):([^}]+)\\}");
-            Matcher matcher = pattern.matcher(reportItem.getFilter());
-
-            StringBuffer result = new StringBuffer();
-
-            while (matcher.find()) {
-                String key = matcher.group(1).trim();
-                String value = matcher.group(2).trim();
-
-                String replacement;
-
-                switch (key) {
-                    case "days":
-                        replacement = getFileTime(Integer.parseInt(value)).toString();
-                        matcher.appendReplacement(result, Matcher.quoteReplacement(replacement));
-                        break;
-                    case "maxPwdAgeDays":
-                        long maxPwdAgeDays = usersService.getLdapService().getMaxPwdAgeDays();
-                        long thresholdDays = maxPwdAgeDays - Integer.parseInt(value);
-
-                        ZonedDateTime now = ZonedDateTime.now(ZoneOffset.UTC);
-                        ZonedDateTime cutoffDate = now.minusDays(thresholdDays);
-
-                        ZonedDateTime windowsEpoch = ZonedDateTime.of(1601, 1, 1, 0, 0, 0, 0, ZoneOffset.UTC);
-                        long seconds = ChronoUnit.SECONDS.between(windowsEpoch, cutoffDate);
-                        Long pwdLastSetCutoff = seconds * 10_000_000L;
-
-                        replacement = pwdLastSetCutoff.toString();
-                        matcher.appendReplacement(result, Matcher.quoteReplacement(replacement));
-                        break;
-                }
+        StreamResource csvResource = new StreamResource(id + ".csv",
+                () -> new ByteArrayInputStream(reports.csv(data).getBytes(StandardCharsets.UTF_8)));
+        csvResource.setContentType("text/csv; charset=UTF-8");
+        Anchor csv = new Anchor(csvResource, message("report_parameters.csv"));
+        csv.getElement().setAttribute("download", true);
+        VerticalLayout content = new VerticalLayout();
+        content.setPadding(false);
+        content.setSizeFull();
+        content.addAndExpand(grid);
+        Button table = new Button(message("report_parameters.table"));
+        table.setEnabled(false);
+        Button pdf = new Button(message("report_parameters.pdf"));
+        pdf.addClickListener(event -> {
+            byte[] bytes = generator.generateReport(data.objects(), data.name(), data.description(),
+                    data.attributes(), data.names());
+            if (bytes == null) {
+                Notification.show(message("report_parameters.error"));
+                return;
             }
-            matcher.appendTail(result);
-            reportItem.setFilter(result.toString());
+            PdfViewer viewer = new PdfViewer();
+            viewer.setSrc(new StreamResource(id + ".pdf", () -> new ByteArrayInputStream(bytes)));
+            viewer.setSizeFull();
+            content.removeAll();
+            content.addAndExpand(viewer);
+            pdf.setEnabled(false);
+            table.setEnabled(true);
+        });
+        table.addClickListener(event -> {
+            content.removeAll();
+            content.addAndExpand(grid);
+            pdf.setEnabled(true);
+            table.setEnabled(false);
+        });
+        Span count = new Span(messages.getMessage("report_parameters.count", new Object[]{rows.size()}, locale.getCurrentLocale()));
+        HorizontalLayout actions = new HorizontalLayout(count, csv, pdf, table);
+        if (authentication.hasRole("ADMIN")) {
+            actions.add(new Button(message("report_parameters.schedule"), event ->
+                    getUI().flatMap(ui -> ui.navigate(ScheduledReportsView.class))
+                            .ifPresent(view -> view.createFromReport(entry, id, applied))));
         }
-
-        String[] attributes = getAttributes(reportItem.getColumns(), UserEntry.class);
-
-        return reportGeneratorService.generateReport(usersService.getAll(reportItem.getFilter(), attributes),
-                reportItem.getName(), reportItem.getDescription(),
-                attributes, reportItem.getNames());
+        actions.setAlignItems(Alignment.CENTER);
+        actions.getStyle().set("flex-wrap", "wrap");
+        result.add(actions);
+        result.addAndExpand(content);
     }
 
-    private byte[] groupReports(ReportItem reportItem) {
-        String[] attributes = getAttributes(reportItem.getColumns(), GroupEntry.class);
-
-        return reportGeneratorService.generateReport(groupsService.getAll(reportItem.getFilter(), attributes),
-                reportItem.getName(), reportItem.getDescription(),
-                attributes, reportItem.getNames());
+    private String message(String key) {
+        return messages.getMessage(key, null, locale.getCurrentLocale());
     }
 
-    private byte[] printerReports(ReportItem reportItem) {
-        String[] attributes = getAttributes(reportItem.getColumns(), PrinterEntry.class);
-
-        return reportGeneratorService.generateReport(printersService.getAll(reportItem.getFilter(), attributes),
-                reportItem.getName(), reportItem.getDescription(),
-                attributes, reportItem.getNames());
-    }
-
-    private byte[] contactReports(ReportItem reportItem) {
-        String[] attributes = getAttributes(reportItem.getColumns(), ContactEntry.class);
-
-        return reportGeneratorService.generateReport(contactsService.getAll(reportItem.getFilter(), attributes),
-                reportItem.getName(), reportItem.getDescription(),
-                attributes, reportItem.getNames());
-    }
-
-    private Long getFileTime(int days) {
-        ZonedDateTime now = ZonedDateTime.now(ZoneOffset.UTC);
-        ZonedDateTime targetDate = now.minusDays(days);
-
-        // 2. Windows FileTime начинается с 1601-01-01
-        ZonedDateTime windowsEpoch = ZonedDateTime.of(1601, 1, 1, 0, 0, 0, 0, ZoneOffset.UTC);
-
-        // 3. Вычисляем разницу в 100-наносекундных интервалах
-        long secondsBetween = ChronoUnit.SECONDS.between(windowsEpoch, targetDate);
-        long nanosPart = ChronoUnit.NANOS.between(windowsEpoch.plusSeconds(secondsBetween), targetDate);
-
-        // 4. Конвертируем в 100-нс интервалы
-        long fileTime = secondsBetween * 10_000_000 + nanosPart / 100;
-
-        return fileTime;
-    }
-
-    private String[] getAttributes(String[] columns, Class<?> clazz) {
-        List<String> attributes = new ArrayList<>();
-
-        for (Field field : clazz.getDeclaredFields()) {
-            AD annotation = field.getAnnotation(AD.class);
-            if (annotation == null) continue;
-
-            if (Arrays.stream(columns).anyMatch(field.getName()::equalsIgnoreCase)) {
-                attributes.add(annotation.name());
-            }
-
-        }
-
-        return attributes.toArray(new String[attributes.size()]);
-    }
-
+    @Override
     public String getPageTitle() {
-        return getMessage("report_preview_view.title");
+        return message("report_preview_view.title");
     }
-
 }

@@ -44,7 +44,8 @@ public class ApiTokenController {
     @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<?> create(@Valid @RequestBody ApiTokenCreateRequest request, Authentication authentication) {
         try {
-            ApiTokenCreatedResponse created = apiTokenService.create(request, authentication.getName());
+            String service = authentication.getDetails() instanceof String context ? context : "legacy";
+            ApiTokenCreatedResponse created = apiTokenService.create(request, authentication.getName(), service);
             return ResponseEntity.status(HttpStatus.CREATED).body(created);
         } catch (IllegalArgumentException exception) {
             return ResponseEntity.badRequest().body(java.util.Map.of("error", exception.getMessage()));

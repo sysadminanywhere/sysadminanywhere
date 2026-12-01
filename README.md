@@ -1,7 +1,7 @@
 # Sysadmin Anywhere
 
 ![GitHub Actions Workflow Status](https://img.shields.io/github/actions/workflow/status/sysadminanywhere/sysadminanywhere/maven.yml)
-![Static Badge](https://img.shields.io/badge/version-5.3.0-blue)
+![Static Badge](https://img.shields.io/badge/version-5.4.0-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 ![Java](https://img.shields.io/badge/java-21-orange)
 ![Spring Boot](https://img.shields.io/badge/spring%20boot-4-brightgreen)
@@ -56,7 +56,8 @@ See [Environment configuration](#environment-configuration) to choose a provider
 - **Hardware Inventory**: Browse installed processors, graphics cards, disks, memory and other components by model; see how many computers report each model, open the affected computers, and review additions, removals and serial-confirmed replacements between scans. Routine WMI property updates do not create hardware change events. Removal is recorded only after successful WMI scans; a missing device is an investigation signal, not proof of theft.
 - **Software Inventory**: Comprehensive software asset management
 - **Incident Management**: Incident tracking and resolution (preview)
-- **44 PDF Reports**: Reports for users, computers, groups, printers and contacts
+- **Directory Reports**: Built-in reports for users, computers, groups, printers and contacts, with sortable previews, CSV and PDF
+- **Report Builder**: Choose columns, combine text and date conditions, group matching objects, save presets and export CSV for all five object types
 - **Directory Health Reports**: Disabled accounts, password policies, stale objects, missing ownership data and critical objects
 - **Security Audit**: Privileged users/groups, service principal names (SPNs), and accounts missing contact or ownership data
 - **Inventory Health**: Detect computers that have not been scanned within a configurable threshold and open their details directly
@@ -68,7 +69,7 @@ See [Environment configuration](#environment-configuration) to choose a provider
 - **Safe CSV/Excel Import**: Preview user and group rows, validate required fields, import valid rows only, keep per-row errors visible and roll back objects created by the import
 - **Webhooks**: Configure signed incident and directory-change notifications with retry delivery
 - **Validated LDAP Filters**: Report filters are validated with Apache Directory API 2.1.8
-- **Scheduled Reports**: Daily or weekly PDF/CSV generation with optional SMTP email attachments; schedules and run history are persisted
+- **Scheduled Reports**: Configure the time zone, weekday and optional SMTP delivery. Download results from run history and compare compatible built-in user report runs
 - **Service Reliability**: Retried idempotent service requests, WMI retries, a short circuit breaker, dependency health checks and an administrator-only dependency status page
 - **E2E Coverage**: Playwright-based browser checks cover navigation and inventory summary grids; the full scenario is enabled with `e2e.tests.enabled=true`
 
@@ -115,7 +116,7 @@ Full multi-language support with professional translations:
 
 ### Report Catalog
 
-Reports are grouped by directory object type and rendered as PDF documents:
+Built-in reports are grouped by object type. Open a template for a table preview, CSV export and PDF viewing. Use **Reports → Report builder** for a custom CSV report.
 
 - **Users**: administrators, service accounts, users without a manager or email, disabled and locked accounts, password expiration and logon information
 - **Computers**: servers, workstations, domain controllers, critical computers, missing DNS or location data and operating system details
@@ -243,6 +244,7 @@ N8N_API_KEY=your_n8n_api_key
 REPORTS_SCHEDULER_CONFIG_PATH=/data/scheduled-reports.json
 REPORTS_SCHEDULER_RUNS_PATH=/data/scheduled-report-runs.json
 REPORTS_SCHEDULER_OUTPUT_DIR=/data/scheduled-reports
+REPORTS_DIRECTORY_API_TOKEN=
 WEBHOOKS_CONFIG_PATH=/data/webhooks.json
 API_TOKENS_CONFIG_PATH=/data/api-tokens.json
 MAIL_HOST=
@@ -252,6 +254,10 @@ MAIL_PASSWORD=
 MAIL_SMTP_AUTH=true
 MAIL_SMTP_STARTTLS=true
 ```
+
+To schedule a custom directory report, open **Reports → Report builder**, generate a preview for the selected object type and select **Schedule this report** as an administrator. The schedule saves the preview's report settings and produces a CSV from current directory data. For automatic runs of built-in and custom reports against Active Directory, create an API token with the `directory:read` scope from the main application and set `REPORTS_DIRECTORY_API_TOKEN` on the main service. If a token was created before API tokens retained the issuing sign-in's directory credential context, create a replacement token. **Run now** uses the administrator's current sign-in.
+
+Report schedules can use an explicit time zone. Weekly schedules can select a weekday. Existing schedules default to the server time zone and Monday. At a daylight saving transition, a missing time moves forward by the offset change and a repeated time uses its first occurrence.
 
 When `LDAP_USE_SSL=true`, certificate validation is disabled by default for compatibility with existing installations. To enable validation, set `LDAP_VERIFY_CERTIFICATE=true` and ensure the issuing CA or controller certificate is available in the JVM truststore. If validation is enabled without a trusted certificate, startup can fail with `PKIX path building failed`.
 
@@ -350,7 +356,7 @@ The application can be configured through Spring Boot properties files. Key conf
 - Database configuration (if using external storage)
 - Caching settings
 - Logging configuration
-- Scheduled report storage (`reports.scheduler.*`) and optional SMTP delivery (`MAIL_*`)
+- Scheduled report storage (`reports.scheduler.*`), the read-only directory token (`REPORTS_DIRECTORY_API_TOKEN`) and optional SMTP delivery (`MAIL_*`)
 
 ## 🤝 Contributing
 

@@ -416,24 +416,23 @@ Use **Create incident** to record an overdue scan with the computer name and las
 
 ## 8. Reports Section
 
-### 8.1 Report Lists
-- `/reports/users`
-- `/reports/computers`
-- `/reports/groups`
+### 8.1 Ready-made reports
 
-Each page contains a list of reports with name and description.
-On click, report opens in preview mode.
+Open **Reports** and choose Users, Computers, Groups, Printers or Contacts. Select a template to open a table with the result count and sortable columns. Download CSV or open the PDF from the same result. The user reports for account creation and last sign-in accept date boundaries and an inactivity threshold, respectively. When an inactivity threshold is set, the report includes records with a known last sign-in.
 
-### 8.2 Preview (`/reports/report?entry=...&id=...`)
-Purpose: generating and viewing PDF report.
+### 8.2 Report builder
 
-Features:
-- report is generated based on specified filters and columns;
-- displayed via embedded PDF viewer;
-- supports typical pre-configured reports (including disabled, locked, password expiry, servers, domain controllers, etc.).
+Open **Reports → Report builder** (`/reports/builder`). Select the object type and columns, add any number of conditions, and choose whether all or any conditions must match. Text conditions support contains, equals and checks for missing values. Date fields support before, on and after a selected day. Group by a supported text field to count matching objects per value.
 
-### 8.3 Scheduled reports (`/reports/scheduled`)
-Administrators can create daily or weekly schedules for a selected users, computers, groups, printers or contacts report. Each schedule supports PDF or CSV output, an enabled switch, and optional comma-separated email recipients. Use **Run now** to test a schedule; generated files and the last 100 run results are persisted under the configured scheduler data directory. Email delivery uses the optional SMTP settings (`MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_SMTP_AUTH`, `MAIL_SMTP_STARTTLS`).
+Select **Run report** to preview and download CSV. Use **My saved reports** to store or reload your settings. An administrator can select **Schedule this report** from a finished preview to copy its applied settings into a schedule.
+
+### 8.3 Scheduled reports
+
+Open **Reports → Scheduled reports** (`/reports/scheduled`) as an administrator. Choose a daily or weekly run, time zone and, for weekly runs, day of the week. Existing weekly schedules default to Monday in the server time zone. Built-in templates support PDF and CSV. Reports from the builder produce CSV. Configure SMTP only if you want to send results as email attachments.
+
+For automatic runs against Active Directory, create a new API token with the `directory:read` scope under **Settings → API tokens**. Set `REPORTS_DIRECTORY_API_TOKEN` in the main application's environment. In Docker, put the value in `docker/prod/.env` and recreate the `sysadminanywhere` container. Reissue older tokens that do not retain the issuing session's directory context. **Run now** uses the administrator's current sign-in.
+
+Download files from the last 100 runs in history. For built-in user reports, you can compare two runs of the same schedule with matching parameters and available snapshots. The comparison uses directory GUIDs and shows users added to or removed from the result, along with changed column values.
 
 ### 8.4 Security audit (`/security/audit`)
 The security audit scans standard Active Directory attributes and highlights protected or `adminCount=1` users and groups, users and computers with service principal names, and users missing an email address or manager. Findings are informational and should be reviewed with the domain policy. MFA enrollment is not available through standard AD attributes and must be checked in the identity provider.
@@ -535,10 +534,10 @@ Service "About" page with product/version information.
 3. Open incident row.
 4. Change severity/status and save, or close incident.
 
-### 12.5 Generating Report
-1. Go to `Reports` and select type (Users/Computers/Groups).
-2. Select specific report.
-3. View generated PDF.
+### 12.5 Run a report
+1. Open **Reports** and choose a ready-made report or **Report builder**.
+2. Apply the relevant parameters and review the table.
+3. Download CSV, or open the PDF for a ready-made report.
 
 ## 13. Limitations and Operational Notes
 - `Incidents`, `Inventory`, `Automation` sections depend on availability of corresponding backend services; on unavailability, `service unavailable` error is shown.

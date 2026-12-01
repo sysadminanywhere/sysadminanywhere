@@ -14,6 +14,7 @@ import org.springframework.data.domain.Pageable;
 
 import java.lang.reflect.Field;
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -101,7 +102,9 @@ public class ResolveService<T> {
                     field.set(result, value.getString());
                     break;
                 case "java.time.LocalDateTime":
-                    field.set(result, getLocalDateTime(value.getString()));
+                    String date = value.getString();
+                    field.set(result, "lastlogon".equalsIgnoreCase(propertyName) && !date.endsWith(".0Z")
+                            ? getFileTimeDate(date) : getLocalDateTime(date));
                     break;
                 case "java.util.List":
                     List<String> list = new ArrayList<>();
@@ -205,6 +208,18 @@ public class ResolveService<T> {
         }
 
         return modifyRequest;
+    }
+
+    private LocalDateTime getFileTimeDate(String value) {
+        try {
+            long ticks = Long.parseLong(value);
+            if (ticks <= 0) return null;
+            long seconds = ticks / 10_000_000L - 11_644_473_600L;
+            int nanos = (int) (ticks % 10_000_000L) * 100;
+            return LocalDateTime.ofEpochSecond(seconds, nanos, ZoneOffset.UTC);
+        } catch (NumberFormatException exception) {
+            return null;
+        }
     }
 
     private LocalDateTime getLocalDateTime(String value) {

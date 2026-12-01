@@ -38,6 +38,7 @@ import com.sysadminanywhere.views.reports.ContactReportsView;
 import com.sysadminanywhere.views.reports.GroupReportsView;
 import com.sysadminanywhere.views.reports.PrinterReportsView;
 import com.sysadminanywhere.views.reports.UserReportsView;
+import com.sysadminanywhere.views.reports.ReportBuilderView;
 import com.sysadminanywhere.views.reports.ScheduledReportsView;
 import com.sysadminanywhere.views.settings.SettingsView;
 import com.sysadminanywhere.views.settings.ApiTokensView;
@@ -255,7 +256,8 @@ public class MainLayout extends AppLayout implements AfterNavigationObserver, Be
                 createSideNavItem(getMessage("main_layout.computer_reports"), ComputerReportsView.class),
                 createSideNavItem(getMessage("main_layout.group_reports"), GroupReportsView.class),
                 createSideNavItem(getMessage("main_layout.printer_reports"), PrinterReportsView.class),
-                createSideNavItem(getMessage("main_layout.contact_reports"), ContactReportsView.class));
+                createSideNavItem(getMessage("main_layout.contact_reports"), ContactReportsView.class),
+                createSideNavItem(getMessage("report_builder.title"), ReportBuilderView.class));
         if (UiAuthorization.isAdmin()) {
             reportsSubNavs.addItem(createSideNavItem(getMessage("main_layout.scheduled_reports"), ScheduledReportsView.class));
         }
