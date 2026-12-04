@@ -47,6 +47,8 @@ public class SecurityConfig {
                                 .anyRequest().denyAll();
                     } else if (provider == DirectoryProvider.OPENLDAP) {
                         auth.dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
+                                .requestMatchers(HttpMethod.POST, "/api/openldap/groups", "/api/openldap/users").hasRole("ADMIN")
+                                .requestMatchers(HttpMethod.PUT, "/api/openldap/groups/members").hasRole("ADMIN")
                                 .requestMatchers(HttpMethod.GET, "/api/openldap/**").hasRole("READER")
                                 .anyRequest().denyAll();
                     } else {

@@ -32,6 +32,74 @@ public class LdapController {
     private final LdapService ldapService;
     private final com.sysadminanywhere.directory.service.ChangeJournalService changeJournalService;
 
+    @PutMapping("/group-policies/name")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @PreAuthorize("hasRole('ADMIN')")
+    public void renameGroupPolicy(@RequestParam String policyDn, @RequestBody PolicyName request)
+            throws org.apache.directory.api.ldap.model.exception.LdapException {
+        ldapService.renameGroupPolicy(policyDn, request.displayName());
+    }
+
+    public record PolicyName(String displayName) {}
+
+    @PutMapping("/group-policies/sections")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @PreAuthorize("hasRole('ADMIN')")
+    public void changeGroupPolicySections(@RequestParam String policyDn, @RequestBody GroupPolicyOptionsDto.Sections options)
+            throws org.apache.directory.api.ldap.model.exception.LdapException {
+        ldapService.changeGroupPolicySections(policyDn, options);
+    }
+
+    @PutMapping("/group-policies/target/inheritance")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @PreAuthorize("hasRole('ADMIN')")
+    public void changeGroupPolicyInheritance(@RequestParam String targetDn,
+                                             @RequestBody GroupPolicyOptionsDto.Inheritance options)
+            throws org.apache.directory.api.ldap.model.exception.LdapException {
+        ldapService.changeGroupPolicyInheritance(targetDn, options);
+    }
+
+    @GetMapping("/group-policies/target")
+    @PreAuthorize("hasRole('ADMIN')")
+    public GroupPolicyTargetDto getGroupPolicyTarget(@RequestParam String targetDn)
+            throws org.apache.directory.api.ldap.model.exception.LdapException {
+        return ldapService.getGroupPolicyTarget(targetDn);
+    }
+
+    @PutMapping("/group-policies/target/link")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @PreAuthorize("hasRole('ADMIN')")
+    public void changeGroupPolicyLink(@RequestParam String targetDn, @RequestParam String policyDn,
+                                      @RequestParam boolean remove, @RequestParam int order,
+                                      @RequestParam boolean enabled, @RequestParam boolean enforced,
+                                      @RequestBody PolicyLinkRevision request)
+            throws org.apache.directory.api.ldap.model.exception.LdapException {
+        ldapService.changeGroupPolicyLink(targetDn, request.revision(), policyDn, remove, order, enabled, enforced);
+    }
+
+    public record PolicyLinkRevision(String revision) {}
+
+    @GetMapping("/group-policies/inheritance")
+    @PreAuthorize("hasRole('ADMIN')")
+    public List<GroupPolicyLinkDto> getGroupPolicyInheritance(@RequestParam @NotBlank String targetDn)
+            throws org.apache.directory.api.ldap.model.exception.LdapException {
+        return ldapService.getGroupPolicyInheritance(targetDn);
+    }
+
+    @GetMapping("/group-policies/links")
+    @PreAuthorize("hasRole('ADMIN')")
+    public List<GroupPolicyLinkDto> getGroupPolicyLinks() throws org.apache.directory.api.ldap.model.exception.LdapException {
+        return ldapService.getGroupPolicyLinks();
+    }
+
+    @GetMapping("/group-policies")
+    @PreAuthorize("hasRole('ADMIN')")
+    public List<EntryDto> getGroupPolicies() {
+        return ldapService.convertEntryList(ldapService.searchWithAttributes(
+                "(objectClass=groupPolicyContainer)", "displayName", "name", "flags", "versionNumber",
+                "gPCFileSysPath", "whenChanged"));
+    }
+
     /**
      * Получение логов аудита с постраничным выводом
      */

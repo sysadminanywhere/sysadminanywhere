@@ -7,6 +7,9 @@ import com.sysadminanywhere.common.directory.dto.EntryDto;
 import com.sysadminanywhere.common.directory.dto.JwtResponse;
 import com.sysadminanywhere.common.directory.dto.BulkOperationResult;
 import com.sysadminanywhere.common.directory.dto.DomainHealthDto;
+import com.sysadminanywhere.common.directory.dto.GroupPolicyLinkDto;
+import com.sysadminanywhere.common.directory.dto.GroupPolicyOptionsDto;
+import com.sysadminanywhere.common.directory.dto.GroupPolicyTargetDto;
 import com.sysadminanywhere.common.directory.model.Container;
 import com.sysadminanywhere.common.directory.model.Containers;
 import io.jsonwebtoken.security.Keys;
@@ -251,6 +254,302 @@ public class LdapService {
     @SneakyThrows
     public List<Entry> search(Dn dn, String filter, SearchScope searchScope, Sort sort) {
         return search(dn, filter, searchScope, sort, "*");
+    }
+
+    public List<GroupPolicyLinkDto> getGroupPolicyLinks() throws LdapException {
+        List<Entry> targets = new ArrayList<>(searchWithAttributes(
+                "(&(gPLink=*)(|(objectClass=domainDNS)(objectClass=organizationalUnit)))", "gPLink"));
+        var configuration = domainEntry.get("configurationNamingContext");
+        if (configuration != null) {
+            targets.addAll(searchWithAttributes(new Dn(configuration.getString()),
+                    "(&(objectClass=site)(gPLink=*))", SearchScope.SUBTREE, "gPLink"));
+        }
+        List<GroupPolicyLinkDto> links = new ArrayList<>();
+        for (Entry target : targets) {
+            if (target.get("gPLink") != null) {
+                links.addAll(parseGroupPolicyLinks(target.getDn().getName(), target.get("gPLink").getString()));
+            }
+        }
+        return links;
+    }
+
+    void addPasswordPolicy(Entry entry) {
+        var request = new AddRequestImpl();
+        request.setEntry(entry);
+        var response = executeAsUser(conn -> conn.add(request));
+        checkPasswordPolicyWrite(response, "created", entry.getDn());
+    }
+
+    void updatePasswordPolicy(ModifyRequest request) {
+        var response = executeAsUser(conn -> conn.modify(request));
+        checkPasswordPolicyWrite(response, "updated", request.getName());
+    }
+
+    void deletePasswordPolicy(Dn dn) {
+        var request = new DeleteRequestImpl();
+        request.setName(dn);
+        var response = executeAsUser(conn -> conn.delete(request));
+        checkPasswordPolicyWrite(response, "deleted", dn);
+    }
+
+    private void checkPasswordPolicyWrite(ResultResponse response, String action, Dn dn) {
+        switch (response.getLdapResult().getResultCode()) {
+            case SUCCESS -> log.info("Password policy {} by {} on {}", action,
+                    SecurityContextHolder.getContext().getAuthentication().getName(), dn);
+            case INSUFFICIENT_ACCESS_RIGHTS -> throw new ResponseStatusException(HttpStatus.FORBIDDEN, "AD denied the change");
+            case NO_SUCH_OBJECT -> throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Directory entry not found");
+            case ENTRY_ALREADY_EXISTS, ATTRIBUTE_OR_VALUE_EXISTS, NO_SUCH_ATTRIBUTE, CONSTRAINT_VIOLATION, UNWILLING_TO_PERFORM ->
+                    throw new ResponseStatusException(HttpStatus.CONFLICT, "AD rejected the password policy change");
+            default -> throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "AD did not confirm the change");
+        }
+    }
+
+    void modifyPasswordPolicySubject(ModifyRequest request, boolean assigned) {
+        var response = executeAsUser(conn -> conn.modify(request));
+        switch (response.getLdapResult().getResultCode()) {
+            case SUCCESS -> log.info("Password policy assignment changed by {} on {}",
+                    SecurityContextHolder.getContext().getAuthentication().getName(), request.getName());
+            case ATTRIBUTE_OR_VALUE_EXISTS -> {
+                if (!assigned) throw new ResponseStatusException(HttpStatus.CONFLICT, "Assignment conflict");
+            }
+            case NO_SUCH_ATTRIBUTE -> {
+                if (assigned) throw new ResponseStatusException(HttpStatus.CONFLICT, "Assignment conflict");
+            }
+            case INSUFFICIENT_ACCESS_RIGHTS -> throw new ResponseStatusException(HttpStatus.FORBIDDEN, "AD denied the change");
+            case NO_SUCH_OBJECT -> throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Directory entry not found");
+            case CONSTRAINT_VIOLATION, UNWILLING_TO_PERFORM ->
+                    throw new ResponseStatusException(HttpStatus.CONFLICT, "AD rejected the assignment");
+            default -> throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "AD did not confirm the change");
+        }
+    }
+
+    public void renameGroupPolicy(String policyDn, String displayName) throws LdapException {
+        Dn policy = parsePolicyDn(policyDn);
+        getLocalGroupPolicy(policy, "name");
+        String name = displayName == null ? "" : displayName.strip();
+        if (name.isEmpty() || name.length() > 255 || name.chars().anyMatch(Character::isISOControl)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid policy name");
+        }
+        ModifyRequest request = new ModifyRequestImpl();
+        request.setName(policy);
+        request.replace("displayName", name);
+        var response = executeAsUser(conn -> conn.modify(request));
+        switch (response.getLdapResult().getResultCode()) {
+            case SUCCESS -> log.info("Group policy renamed by {} for {}",
+                    SecurityContextHolder.getContext().getAuthentication().getName(), policy);
+            case INSUFFICIENT_ACCESS_RIGHTS -> throw new ResponseStatusException(HttpStatus.FORBIDDEN, "AD denied the rename");
+            case NO_SUCH_OBJECT -> throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Policy not found");
+            case CONSTRAINT_VIOLATION -> throw new ResponseStatusException(HttpStatus.CONFLICT, "AD rejected the name");
+            default -> throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "AD rejected the rename");
+        }
+    }
+
+    public Entry getLocalGroupPolicy(Dn policy, String... attributes) throws LdapException {
+        if (policy.isDescendantOf(new Dn("CN=Policies,CN=System," + baseDn.getName()))) {
+            var entries = searchWithAttributes(policy, "(objectClass=groupPolicyContainer)", SearchScope.OBJECT, attributes);
+            if (!entries.isEmpty()) return entries.getFirst();
+        }
+        throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Policy not found");
+    }
+
+    public void changeGroupPolicySections(String policyDn, GroupPolicyOptionsDto.Sections options) throws LdapException {
+        Dn policy = parsePolicyDn(policyDn);
+        getLocalGroupPolicy(policy, "name");
+        if (options.flags() == null || options.userEnabled() == null || options.computerEnabled() == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "The original flags and both section states are required");
+        }
+        int expected = options.flags();
+        int updated = updateOptionBit(updateOptionBit(expected, 1, !options.userEnabled()), 2, !options.computerEnabled());
+        changeGroupPolicyOption(policy, "flags", expected, updated);
+    }
+
+    public void changeGroupPolicyInheritance(String targetDn, GroupPolicyOptionsDto.Inheritance options) throws LdapException {
+        var target = getGroupPolicyTarget(targetDn);
+        if (!target.supportsInheritance() || options.blocked() == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Block inheritance is available for domains and OUs");
+        }
+        if (!Objects.equals(target.inheritanceOptions(), options.options())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Inheritance options changed. Reload the target.");
+        }
+        int previous = options.options() == null ? 0 : options.options();
+        changeGroupPolicyOption(new Dn(target.targetDn()), "gPOptions", options.options(),
+                updateOptionBit(previous, 1, options.blocked()));
+    }
+
+    static int updateOptionBit(int options, int bit, boolean set) {
+        return set ? options | bit : options & ~bit;
+    }
+
+    private void changeGroupPolicyOption(Dn target, String attribute, Integer previous, int updated) {
+        if (Objects.equals(previous, updated) || (previous == null && updated == 0)) return;
+
+        ModifyRequest request = new ModifyRequestImpl();
+        request.setName(target);
+        // Keep the delete and add together so a stale value fails the entire request.
+        if (previous != null) request.remove(attribute, previous.toString());
+        request.add(attribute, Integer.toString(updated));
+        var response = executeAsUser(conn -> conn.modify(request));
+        switch (response.getLdapResult().getResultCode()) {
+            case SUCCESS -> log.info("Group policy {} changed by {} on {}", attribute,
+                    SecurityContextHolder.getContext().getAuthentication().getName(), target);
+            case INSUFFICIENT_ACCESS_RIGHTS -> throw new ResponseStatusException(HttpStatus.FORBIDDEN, "AD denied the change");
+            case NO_SUCH_ATTRIBUTE, ATTRIBUTE_OR_VALUE_EXISTS, CONSTRAINT_VIOLATION ->
+                    throw new ResponseStatusException(HttpStatus.CONFLICT, "Policy options changed or AD rejected the value");
+            case NO_SUCH_OBJECT -> throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Policy target not found");
+            default -> throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "AD rejected the change");
+        }
+    }
+
+    public GroupPolicyTargetDto getGroupPolicyTarget(String targetDn) throws LdapException {
+        Dn target = parsePolicyDn(targetDn);
+        String configurationDn = domainEntry.get("configurationNamingContext").getString();
+        Dn sites = new Dn("CN=Sites," + configurationDn);
+        String filter;
+        if (target.equals(baseDn) || target.isDescendantOf(baseDn) && !target.isDescendantOf(new Dn(configurationDn))) {
+            filter = "(|(objectClass=domainDNS)(objectClass=organizationalUnit))";
+        } else if (target.isDescendantOf(sites)) {
+            filter = "(objectClass=site)";
+        } else {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid policy target");
+        }
+
+        List<Entry> entries = searchWithAttributes(target, filter, SearchScope.OBJECT, "gPLink", "gPOptions");
+        if (entries.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Policy target not found");
+        Entry entry = entries.getFirst();
+        String revision = entry.get("gPLink") == null ? "" : entry.get("gPLink").getString();
+        var options = entry.get("gPOptions");
+        return new GroupPolicyTargetDto(entry.getDn().getName(), revision,
+                parseGroupPolicyLinks(entry.getDn().getName(), revision), !filter.equals("(objectClass=site)"),
+                options == null ? null : Integer.valueOf(options.getString()));
+    }
+
+    public void changeGroupPolicyLink(String targetDn, String revision, String policyDn, boolean remove,
+                                      int order, boolean enabled, boolean enforced) throws LdapException {
+        GroupPolicyTargetDto target = getGroupPolicyTarget(targetDn);
+        if (!target.revision().equals(revision)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Policy links changed. Reload the target.");
+        }
+
+        Dn policy = parsePolicyDn(policyDn);
+        if (!remove) getLocalGroupPolicy(policy, "name");
+
+        String replacement = changePolicyLinkValue(revision, policy, remove, order, enabled, enforced);
+        if (replacement.equals(revision)) return;
+
+        ModifyRequest request = new ModifyRequestImpl();
+        request.setName(new Dn(target.targetDn()));
+        // LDAP applies both modifications atomically. Deleting the exact previous value checks for concurrent edits.
+        if (!revision.isEmpty()) request.remove("gPLink", revision);
+        if (!replacement.isEmpty()) request.add("gPLink", replacement);
+        var response = executeAsUser(conn -> conn.modify(request));
+        switch (response.getLdapResult().getResultCode()) {
+            case SUCCESS -> log.info("Group policy link changed by {} on {} for {}",
+                    SecurityContextHolder.getContext().getAuthentication().getName(), target.targetDn(), policy);
+            case INSUFFICIENT_ACCESS_RIGHTS -> throw new ResponseStatusException(HttpStatus.FORBIDDEN, "AD denied the link change");
+            case NO_SUCH_ATTRIBUTE, ATTRIBUTE_OR_VALUE_EXISTS, CONSTRAINT_VIOLATION ->
+                    throw new ResponseStatusException(HttpStatus.CONFLICT, "Policy links changed or AD rejected the value");
+            case NO_SUCH_OBJECT -> throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Policy target not found");
+            default -> throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "AD rejected the link change");
+        }
+    }
+
+    static String changePolicyLinkValue(String value, Dn policy, boolean remove, int order,
+                                        boolean enabled, boolean enforced) {
+        var matcher = GROUP_POLICY_LINK.matcher(value);
+        List<String> entries = new ArrayList<>();
+        int cursor = 0;
+        String existing = null;
+        int previousOptions = 0;
+        while (matcher.find()) {
+            if (matcher.start() != cursor) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "Unexpected gPLink format");
+            }
+            cursor = matcher.end();
+            if (parsePolicyDn(matcher.group(1)).equals(policy)) {
+                if (existing != null) throw new ResponseStatusException(HttpStatus.CONFLICT, "Duplicate policy link");
+                existing = matcher.group(1);
+                previousOptions = Integer.parseInt(matcher.group(2));
+            } else {
+                entries.add(matcher.group());
+            }
+        }
+        if (!value.isBlank() && cursor != value.length()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Unexpected gPLink format");
+        }
+        if (remove) return existing == null ? value : String.join("", entries);
+        if (order < 1 || order > entries.size() + 1) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid policy link order");
+        }
+        String dn = existing == null ? policy.getName() : existing;
+        if (dn.indexOf('[') >= 0 || dn.indexOf(']') >= 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unsupported policy DN");
+        }
+        int options = (previousOptions & ~3) | (enabled ? 0 : 1) | (enforced ? 2 : 0);
+        entries.add(order - 1, "[LDAP://" + dn + ";" + options + "]");
+        return String.join("", entries);
+    }
+
+    private static Dn parsePolicyDn(String value) {
+        if (value == null || value.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "A distinguished name is required");
+        }
+        try {
+            return new Dn(value);
+        } catch (org.apache.directory.api.ldap.model.exception.LdapInvalidDnException exception) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid distinguished name", exception);
+        }
+    }
+
+    public List<GroupPolicyLinkDto> getGroupPolicyInheritance(String targetDn) throws LdapException {
+        Dn target;
+        try {
+            target = new Dn(targetDn);
+        } catch (org.apache.directory.api.ldap.model.exception.LdapInvalidDnException exception) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid target DN", exception);
+        }
+        if (!target.equals(baseDn) && !target.isDescendantOf(baseDn)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Target is outside the AD search base");
+        }
+        List<GroupPolicyLinkDto> result = new ArrayList<>();
+        boolean inheritanceBlocked = false;
+        for (Dn current = target; current.size() >= baseDn.size(); current = current.getParent()) {
+            List<Entry> scopes = searchWithAttributes(current,
+                    "(|(objectClass=domainDNS)(objectClass=organizationalUnit))",
+                    SearchScope.OBJECT, "gPLink", "gPOptions");
+            if (scopes.isEmpty()) {
+                if (current.equals(target)) {
+                    throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Domain or OU not found");
+                }
+                continue;
+            }
+
+            Entry scope = scopes.getFirst();
+            if (scope.get("gPLink") != null) {
+                for (GroupPolicyLinkDto link : parseGroupPolicyLinks(current.getName(), scope.get("gPLink").getString())) {
+                    if (link.enabled() && (!inheritanceBlocked || link.enforced())) {
+                        result.add(link);
+                    }
+                }
+            }
+            if (scope.get("gPOptions") != null) {
+                inheritanceBlocked |= (Integer.parseInt(scope.get("gPOptions").getString()) & 1) != 0;
+            }
+        }
+        return result;
+    }
+
+    private static final java.util.regex.Pattern GROUP_POLICY_LINK = java.util.regex.Pattern.compile("\\[LDAP://([^\\]]+);([0-9]+)\\]",
+                java.util.regex.Pattern.CASE_INSENSITIVE);
+
+    static List<GroupPolicyLinkDto> parseGroupPolicyLinks(String targetDn, String value) {
+        var matcher = GROUP_POLICY_LINK.matcher(value);
+        List<GroupPolicyLinkDto> links = new ArrayList<>();
+        while (matcher.find()) {
+            int options = Integer.parseInt(matcher.group(2));
+            links.add(new GroupPolicyLinkDto(matcher.group(1), targetDn, links.size() + 1,
+                    (options & 1) == 0, (options & 2) != 0));
+        }
+        return links;
     }
 
     @SneakyThrows

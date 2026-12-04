@@ -1,7 +1,7 @@
 # Sysadmin Anywhere
 
 ![GitHub Actions Workflow Status](https://img.shields.io/github/actions/workflow/status/sysadminanywhere/sysadminanywhere/maven.yml)
-![Static Badge](https://img.shields.io/badge/version-5.4.0-blue)
+![Static Badge](https://img.shields.io/badge/version-5.5.0-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 ![Java](https://img.shields.io/badge/java-21-orange)
 ![Spring Boot](https://img.shields.io/badge/spring%20boot-4-brightgreen)
@@ -18,7 +18,7 @@ Sysadmin Anywhere is a Spring Boot and Vaadin application. Set one directory pro
 | --- | --- |
 | Microsoft Active Directory (default) | Directory administration, domain and security audit, Windows inventory, incidents, reports and integrations |
 | FreeIPA | Search users and groups and view direct members. Administrators with FreeIPA permissions can enable or disable accounts and change direct group membership. |
-| OpenLDAP | Read-only search for users and groups and browsing of direct members. |
+| OpenLDAP | Search for users and groups, view schemas, and manage direct group membership with delegated LDAP access. |
 | Microsoft Entra ID | Microsoft sign-in and read-only browsing of users, groups and direct members through Microsoft Graph. |
 
 See [Environment configuration](#environment-configuration) to choose a provider.
@@ -316,7 +316,7 @@ If `ALLOWED_USERS` is set, use Entra object IDs. If `ALLOWED_GROUPS` is set, use
 
 #### OpenLDAP
 
-Set `DIRECTORY_PROVIDER=OPENLDAP` for an OpenLDAP directory with `inetOrgPerson` users and `groupOfNames` groups. User and group entries are direct children of their respective configured bases. Groups use `cn` as their RDN and store direct member DNs in `member`. The read-only workspace supports searching users and groups and reading direct group membership.
+Set `DIRECTORY_PROVIDER=OPENLDAP` for an OpenLDAP directory. The default user class is `inetOrgPerson`. Set `OPENLDAP_USER_OBJECT_CLASS=posixAccount` if users belong to that class. This setting applies to sign-in and search. User and group entries are direct children of their configured bases. Groups use `cn` as their RDN. The workspace supports `groupOfNames` (`member`), `groupOfUniqueNames` (`uniqueMember`), and `posixGroup` (`memberUid`). POSIX members are displayed as login names. Groups configured for application roles require `groupOfNames` with direct DN membership. Operators in a group configured through `LDAP_ADMIN_GROUP_DNS` can change direct membership where LDAP ACLs grant write access to the membership attribute. Open **Directory schema** to search the object classes and attribute types visible to your account.
 
 ```dotenv
 DIRECTORY_PROVIDER=OPENLDAP
@@ -327,11 +327,12 @@ LDAP_VERIFY_CERTIFICATE=true
 OPENLDAP_USERS_DN=ou=people,dc=example,dc=test
 OPENLDAP_GROUPS_DN=ou=groups,dc=example,dc=test
 OPENLDAP_USER_RDN=uid
+OPENLDAP_USER_OBJECT_CLASS=inetOrgPerson
 LDAP_ADMIN_GROUP_DNS=cn=sysadminanywhere-admins,ou=groups,dc=example,dc=test
 OPENLDAP_READER_GROUP_DNS=cn=sysadminanywhere-readers,ou=groups,dc=example,dc=test
 ```
 
-Use the server's certificate hostname and add its issuing CA to the Directory JVM's truststore when needed. Users sign in with the value of their entry's RDN. Set `OPENLDAP_USER_RDN=cn` if user entries are named by `cn`. For a separate-services deployment, set `DIRECTORY_PROVIDER` on both `main` and `directory`.
+Use the server's certificate hostname and add its issuing CA to the Directory JVM's truststore when needed. Users sign in with the value of their entry's RDN. Set `OPENLDAP_USER_RDN=cn` if user entries are named by `cn`. The user creation form uses the configured RDN and profile. New users need a password provisioned in OpenLDAP before they can sign in. For a separate-services deployment, set `DIRECTORY_PROVIDER` on both `main` and `directory`.
 
 Role groups must be direct children of the group base. Enter their DNs separated by semicolons. An admin group grants both roles. Leave the reader groups empty to grant read access to authenticated users. Configure LDAP access so the signed-in user can read their own entry, browse the intended user and group entries, and compare the `member` values of the role groups. Role mapping uses direct membership at sign-in. If `ALLOWED_GROUPS` is set, use `ROLE_READER` or `ROLE_ADMIN`.
 

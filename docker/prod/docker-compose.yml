@@ -57,7 +57,7 @@ services:
       - n8n_data:/home/node/.n8n
 
   directory:
-    image: sysadminanywhere/directory:${SYSADMINANYWHERE_VERSION:-5.4.0}
+    image: sysadminanywhere/directory:${SYSADMINANYWHERE_VERSION:-5.5.0}
     container_name: directory
     environment:
       SERVER_PORT: 8080
@@ -68,6 +68,7 @@ services:
       OPENLDAP_USERS_DN: ${OPENLDAP_USERS_DN:-}
       OPENLDAP_GROUPS_DN: ${OPENLDAP_GROUPS_DN:-}
       OPENLDAP_USER_RDN: ${OPENLDAP_USER_RDN:-uid}
+      OPENLDAP_USER_OBJECT_CLASS: ${OPENLDAP_USER_OBJECT_CLASS:-inetOrgPerson}
       OPENLDAP_READER_GROUP_DNS: ${OPENLDAP_READER_GROUP_DNS:-}
       LDAP_SERVER: ${LDAP_SERVER}
       LDAP_PORT: ${LDAP_PORT}
@@ -90,7 +91,7 @@ services:
       - directory_change_journal:/data
 
   inventory:
-    image: sysadminanywhere/inventory:${SYSADMINANYWHERE_VERSION:-5.4.0}
+    image: sysadminanywhere/inventory:${SYSADMINANYWHERE_VERSION:-5.5.0}
     container_name: inventory
     environment:
       PORT: 8080
@@ -117,7 +118,7 @@ services:
     restart: unless-stopped
 
   incident:
-    image: sysadminanywhere/incident:${SYSADMINANYWHERE_VERSION:-5.4.0}
+    image: sysadminanywhere/incident:${SYSADMINANYWHERE_VERSION:-5.5.0}
     container_name: incident
     environment:
       PORT: 8080
@@ -143,7 +144,7 @@ services:
     restart: unless-stopped
 
   sysadminanywhere:
-    image: sysadminanywhere/sysadminanywhere:${SYSADMINANYWHERE_VERSION:-5.4.0}
+    image: sysadminanywhere/sysadminanywhere:${SYSADMINANYWHERE_VERSION:-5.5.0}
     container_name: sysadminanywhere
     ports:
       - "8080:8080"

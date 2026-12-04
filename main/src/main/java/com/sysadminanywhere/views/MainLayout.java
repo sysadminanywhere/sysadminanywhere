@@ -15,6 +15,8 @@ import com.sysadminanywhere.views.domain.AuditView;
 import com.sysadminanywhere.views.domain.SecurityAuditView;
 import com.sysadminanywhere.views.domain.DashboardView;
 import com.sysadminanywhere.views.domain.DomainView;
+import com.sysadminanywhere.views.domain.GroupPoliciesView;
+import com.sysadminanywhere.views.domain.PasswordPoliciesView;
 import com.sysadminanywhere.views.incident.IncidentsView;
 import com.sysadminanywhere.views.inventory.InventoryHardwareView;
 import com.sysadminanywhere.views.inventory.InventoryHealthView;
@@ -221,6 +223,11 @@ public class MainLayout extends AppLayout implements AfterNavigationObserver, Be
                 createSideNavItem(getMessage("main_layout.domain"), DomainView.class),
                 createSideNavItem(getMessage("main_layout.security_audit"), SecurityAuditView.class),
                 createSideNavItem(getMessage("main_layout.audit"), AuditView.class));
+
+        if (UiAuthorization.isAdmin()) {
+            dashboardSubNavs.addItem(createSideNavItem(getMessage("group_policies.title"), GroupPoliciesView.class),
+                    createSideNavItem(getMessage("password_policies.title"), PasswordPoliciesView.class));
+        }
 
         managementSubNavs.addItem(
                 createSideNavItem(getMessage("main_layout.containers"), ContainersView.class),

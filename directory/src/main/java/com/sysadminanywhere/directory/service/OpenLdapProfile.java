@@ -1,13 +1,16 @@
 package com.sysadminanywhere.directory.service;
 
 import com.sysadminanywhere.common.directory.DirectoryProvider;
+import com.sysadminanywhere.common.directory.dto.OpenLdapGroupDto;
 import org.apache.directory.api.ldap.model.entry.Entry;
 import org.apache.directory.api.ldap.model.exception.LdapException;
 import org.apache.directory.api.ldap.model.exception.LdapNoPermissionException;
 import org.apache.directory.api.ldap.model.name.Dn;
 import org.apache.directory.ldap.client.api.LdapConnection;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.authentication.BadCredentialsException;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.stereotype.Component;
 
 import javax.naming.InvalidNameException;
@@ -22,6 +25,7 @@ public final class OpenLdapProfile {
     private final Dn usersDn;
     private final Dn groupsDn;
     private final String loginAttribute;
+    private final String userObjectClass;
     private final List<Dn> adminGroups;
     private final List<Dn> readerGroups;
 
@@ -29,6 +33,7 @@ public final class OpenLdapProfile {
                            @Value("${directory.openldap.users-dn}") String users,
                            @Value("${directory.openldap.groups-dn}") String groups,
                            @Value("${directory.openldap.user-rdn}") String userRdn,
+                           @Value("${directory.openldap.user-object-class}") String userObjectClass,
                            @Value("${directory.authorization.admin-group-dns:}") String adminGroups,
                            @Value("${directory.openldap.reader-group-dns}") String readerGroups,
                            @Value("${ldap.host.use.ssl:false}") boolean useSsl,
@@ -42,6 +47,11 @@ public final class OpenLdapProfile {
             if (!List.of("uid", "cn").contains(loginAttribute)) {
                 throw new IllegalArgumentException("OPENLDAP_USER_RDN must be uid or cn");
             }
+            this.userObjectClass = switch (userObjectClass.strip().toLowerCase(Locale.ROOT)) {
+                case "inetorgperson" -> "inetOrgPerson";
+                case "posixaccount" -> "posixAccount";
+                default -> throw new IllegalArgumentException("OPENLDAP_USER_OBJECT_CLASS must be inetOrgPerson or posixAccount");
+            };
             usersDn = new Dn(users.strip());
             groupsDn = new Dn(groups.strip());
             LdapName groupBase = new LdapName(groupsDn.getName());
@@ -51,6 +61,7 @@ public final class OpenLdapProfile {
             usersDn = null;
             groupsDn = null;
             loginAttribute = "uid";
+            this.userObjectClass = "inetOrgPerson";
             this.adminGroups = List.of();
             this.readerGroups = List.of();
         }
@@ -63,6 +74,7 @@ public final class OpenLdapProfile {
     Dn groupsDn() { return groupsDn; }
 
     String loginAttribute() { return loginAttribute; }
+    String userObjectClass() { return userObjectClass; }
 
     Dn userDn(String login) throws LdapException {
         if (login == null || login.isBlank() || login.length() > 256 || login.chars().anyMatch(Character::isISOControl)) {
@@ -76,7 +88,7 @@ public final class OpenLdapProfile {
     }
 
     String accountName(Entry account) throws InvalidNameException {
-        if (!objectClass(account, "inetOrgPerson")) {
+        if (!objectClass(account, userObjectClass)) {
             throw new BadCredentialsException("OpenLDAP account was not found");
         }
         LdapName dn = new LdapName(account.getDn().getName());
@@ -104,6 +116,35 @@ public final class OpenLdapProfile {
             }
         }
         return false;
+    }
+
+    String validateGroupMember(String attribute, String member, boolean add) {
+        if (member == null || member.isBlank() || member.length() > 2048 || member.chars().anyMatch(Character::isISOControl)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid LDAP member");
+        }
+        // Removing the original value also supports legacy members outside the configured bases.
+        if (!add) return member;
+        if ("memberUid".equals(attribute)) {
+            if (member.length() <= 256 && !member.contains("=") && !member.contains(",")) return member;
+        } else {
+            try {
+                LdapName name = new LdapName(member);
+                var people = new LdapName(usersDn.getName());
+                var groups = new LdapName(groupsDn.getName());
+                if ((name.startsWith(people) && name.size() == people.size() + 1)
+                        || (name.startsWith(groups) && name.size() == groups.size() + 1)) return name.toString();
+            } catch (InvalidNameException exception) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid LDAP member DN", exception);
+            }
+        }
+        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Member must match the group schema and configured bases");
+    }
+
+    static String catalogMemberAttribute(Entry group) {
+        for (var type : OpenLdapGroupDto.Type.values()) {
+            if (objectClass(group, type.objectClass())) return type.memberAttribute();
+        }
+        return null;
     }
 
     static boolean objectClass(Entry entry, String type) {
