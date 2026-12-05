@@ -1,16 +1,39 @@
 package com.sysadminanywhere.directory.service;
 
 import com.sysadminanywhere.common.directory.dto.GroupPolicyLinkDto;
+import com.sysadminanywhere.common.directory.dto.GroupPolicyInheritanceReport.WmiFilter;
 import org.junit.jupiter.api.Test;
 import org.apache.directory.api.ldap.model.name.Dn;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
+import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class GroupPolicyLinksTest {
+    @Test
+    void parsesWmiReferenceWithoutInferringItsApplicability() {
+        var id = UUID.fromString("E199500F-7ACC-4EFD-B3E7-CD5E4BEF28D2");
+        assertEquals(new WmiFilter(WmiFilter.Status.UNRESOLVED, "example.com", id, null),
+                LdapService.parseWmiFilterReference("[EXAMPLE.com;{E199500F-7ACC-4EFD-B3E7-CD5E4BEF28D2};0]"));
+        assertEquals(WmiFilter.Status.INVALID_REFERENCE,
+                LdapService.parseWmiFilterReference("[example.com;{not-a-guid};0]").status());
+        assertEquals(WmiFilter.Status.NOT_REPORTED, LdapService.parseWmiFilterReference(null).status());
+    }
+
+    @Test
+    void retainsEnforcedSiteLinksWhenInheritanceIsBlocked() {
+        String scope = "CN=Lab,CN=Sites,CN=Configuration,DC=example,DC=com";
+        var normal = new GroupPolicyLinkDto("CN=Normal", scope, 1, true, false);
+        var enforced = new GroupPolicyLinkDto("CN=Enforced", scope, 2, true, true);
+        var disabledEnforced = new GroupPolicyLinkDto("CN=Disabled", scope, 3, false, true);
+        var links = List.of(normal, enforced, disabledEnforced);
+        assertEquals(List.of(normal, enforced), LdapService.inheritedPolicyLinks(links, false));
+        assertEquals(List.of(enforced), LdapService.inheritedPolicyLinks(links, true));
+    }
+
     @Test
     void preservesLinkOrderAndDecodesOptions() {
         String target = "OU=Computers,DC=example,DC=com";

@@ -1,7 +1,9 @@
 package com.sysadminanywhere.directory.service;
 
 import com.sysadminanywhere.common.directory.DirectoryProvider;
+import com.sysadminanywhere.common.directory.dto.OpenLdapCapabilities;
 import com.sysadminanywhere.common.directory.dto.OpenLdapGroupDto;
+import com.sysadminanywhere.common.directory.dto.OpenLdapOuDto;
 import com.sysadminanywhere.common.directory.dto.OpenLdapUserDto;
 import org.apache.directory.api.ldap.model.entry.DefaultEntry;
 import org.apache.directory.api.ldap.model.name.Dn;
@@ -16,11 +18,30 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
+import static org.mockito.ArgumentMatchers.any;
 
 class OpenLdapProfileTest {
     private static final String PEOPLE = "ou=people,dc=example,dc=test";
     private static final String GROUPS = "ou=groups,dc=example,dc=test";
     private static final String READERS = "cn=readers," + GROUPS;
+
+    @Test
+    void reportsOptionalOperationsFromConfigurationAndOperatorRole() throws Exception {
+        String base = "dc=example,dc=test";
+        var configured = new OpenLdapProfile(DirectoryProvider.OPENLDAP, PEOPLE, GROUPS, "uid",
+                "inetOrgPerson", base, "ou=policies," + base, "", "", true, true);
+        var ldap = mock(LdapService.class);
+        when(ldap.executeAsCatalogUser(any())).thenAnswer(call ->
+                call.<LdapService.LdapConnectionOperation<?>>getArgument(0).execute(mock(LdapConnection.class)));
+        var catalog = new LdapCatalogService(mock(FreeIpaProfile.class), configured, ldap);
+        assertEquals(new OpenLdapCapabilities(base, false, false), catalog.openLdapCapabilities(false));
+        assertEquals(new OpenLdapCapabilities(base, true, true), catalog.openLdapCapabilities(true));
+
+        var defaults = new OpenLdapProfile(DirectoryProvider.OPENLDAP, PEOPLE, GROUPS, "uid",
+                "inetOrgPerson", "", "", "", "", true, true);
+        var defaultCatalog = new LdapCatalogService(mock(FreeIpaProfile.class), defaults, ldap);
+        assertEquals(new OpenLdapCapabilities(null, false, false), defaultCatalog.openLdapCapabilities(true));
+    }
 
     @Test
     void selectsTheMembershipAttributeFromTheGroupSchema() throws Exception {
@@ -37,7 +58,7 @@ class OpenLdapProfileTest {
 
     @Test
     void treatsTheLoginAsOneRdnValueAndKeepsTheCanonicalAccountName() throws Exception {
-        var profile = new OpenLdapProfile(DirectoryProvider.OPENLDAP, PEOPLE, GROUPS, "cn", "inetOrgPerson", "", "", true, true);
+        var profile = new OpenLdapProfile(DirectoryProvider.OPENLDAP, PEOPLE, GROUPS, "cn", "inetOrgPerson", "", "", "", "", true, true);
         var dn = profile.userDn("Doe, Jane");
         var parsed = new LdapName(dn.getName());
         assertEquals("Doe, Jane", parsed.getRdn(parsed.size() - 1).getValue());
@@ -47,19 +68,19 @@ class OpenLdapProfileTest {
 
     @Test
     void acceptsAccountsOnlyFromTheConfiguredUserClass() throws Exception {
-        var profile = new OpenLdapProfile(DirectoryProvider.OPENLDAP, PEOPLE, GROUPS, "uid", "posixAccount", "", "", true, true);
+        var profile = new OpenLdapProfile(DirectoryProvider.OPENLDAP, PEOPLE, GROUPS, "uid", "posixAccount", "", "", "", "", true, true);
         var dn = profile.userDn("alice");
         assertEquals("posixAccount", profile.userObjectClass());
         assertEquals("alice", profile.accountName(new DefaultEntry(dn, "objectClass: posixAccount")));
         assertThrows(BadCredentialsException.class,
                 () -> profile.accountName(new DefaultEntry(dn, "objectClass: inetOrgPerson")));
         assertThrows(IllegalArgumentException.class,
-                () -> new OpenLdapProfile(DirectoryProvider.OPENLDAP, PEOPLE, GROUPS, "uid", "*", "", "", true, true));
+                () -> new OpenLdapProfile(DirectoryProvider.OPENLDAP, PEOPLE, GROUPS, "uid", "*", "", "", "", "", true, true));
     }
 
     @Test
     void validatesNewDnMembersAndAllowsRemovingLegacyValues() throws Exception {
-        var profile = new OpenLdapProfile(DirectoryProvider.OPENLDAP, PEOPLE, GROUPS, "uid", "inetOrgPerson", "", "", true, true);
+        var profile = new OpenLdapProfile(DirectoryProvider.OPENLDAP, PEOPLE, GROUPS, "uid", "inetOrgPerson", "", "", "", "", true, true);
         String user = "uid=alice," + PEOPLE;
         String foreign = "uid=legacy,dc=other,dc=test";
         assertEquals(user, profile.validateGroupMember("member", user, true));
@@ -73,7 +94,7 @@ class OpenLdapProfileTest {
 
     @Test
     void createsPosixGroupsEmptyAndRequiresAnInitialDnForDnGroups() throws Exception {
-        var profile = new OpenLdapProfile(DirectoryProvider.OPENLDAP, PEOPLE, GROUPS, "uid", "inetOrgPerson", "", "", true, true);
+        var profile = new OpenLdapProfile(DirectoryProvider.OPENLDAP, PEOPLE, GROUPS, "uid", "inetOrgPerson", "", "", "", "", true, true);
         var catalog = new LdapCatalogService(mock(FreeIpaProfile.class), profile, mock(LdapService.class));
         var posix = catalog.newOpenLdapGroupEntry(new OpenLdapGroupDto(
                 "posix, test", OpenLdapGroupDto.Type.POSIX, 5100, null));
@@ -91,14 +112,14 @@ class OpenLdapProfileTest {
 
     @Test
     void createsUsersWithTheAttributesRequiredByTheirConfiguredProfile() throws Exception {
-        var person = new OpenLdapProfile(DirectoryProvider.OPENLDAP, PEOPLE, GROUPS, "uid", "inetOrgPerson", "", "", true, true);
+        var person = new OpenLdapProfile(DirectoryProvider.OPENLDAP, PEOPLE, GROUPS, "uid", "inetOrgPerson", "", "", "", "", true, true);
         var catalog = new LdapCatalogService(mock(FreeIpaProfile.class), person, mock(LdapService.class));
         var entry = catalog.newOpenLdapUserEntry(new OpenLdapUserDto("alice", "Alice Example", "Example", null, null, null));
         assertEquals("alice", person.accountName(entry));
         assertEquals("Example", entry.get("sn").getString());
         org.junit.jupiter.api.Assertions.assertNull(entry.get("userPassword"));
 
-        var posix = new OpenLdapProfile(DirectoryProvider.OPENLDAP, PEOPLE, GROUPS, "uid", "posixAccount", "", "", true, true);
+        var posix = new OpenLdapProfile(DirectoryProvider.OPENLDAP, PEOPLE, GROUPS, "uid", "posixAccount", "", "", "", "", true, true);
         var posixCatalog = new LdapCatalogService(mock(FreeIpaProfile.class), posix, mock(LdapService.class));
         var posixEntry = posixCatalog.newOpenLdapUserEntry(new OpenLdapUserDto(
                 "alice", "Alice Example", null, 5010, 5011, "/home/alice"));
@@ -110,8 +131,49 @@ class OpenLdapProfileTest {
     }
 
     @Test
+    void createsOrganizationalUnitsWithinTheConfiguredBranch() throws Exception {
+        var profile = new OpenLdapProfile(DirectoryProvider.OPENLDAP, PEOPLE, GROUPS, "uid", "inetOrgPerson",
+                "ou=lab,dc=example,dc=test", "", "", "", true, true);
+        var catalog = new LdapCatalogService(mock(FreeIpaProfile.class), profile, mock(LdapService.class));
+        var entry = catalog.newOpenLdapOuEntry(new OpenLdapOuDto("North, West", "ou=teams,ou=lab,dc=example,dc=test", "Teams"));
+        assertEquals(new LdapName("ou=North\\, West,ou=teams,ou=lab,dc=example,dc=test"),
+                new LdapName(entry.getDn().getName()));
+        assertEquals("Teams", entry.get("description").getString());
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> catalog.newOpenLdapOuEntry(new OpenLdapOuDto("Elsewhere", PEOPLE, null)));
+    }
+
+    @Test
+    void editsOnlyReadableSingleValuedAttributes() throws Exception {
+        var dn = new Dn("uid=alice," + PEOPLE);
+        var request = new org.apache.directory.api.ldap.model.message.ModifyRequestImpl();
+        var entry = new DefaultEntry(dn, "cn: Alice Example");
+        LdapCatalogService.replaceSingleUserValue(request, entry, "cn", "Alice Example");
+        assertEquals(0, request.getModifications().size());
+        LdapCatalogService.replaceSingleUserValue(request, entry, "cn", "Alice Updated");
+        var changes = List.copyOf(request.getModifications());
+        assertEquals("Alice Example", changes.get(0).getAttribute().getString());
+        assertEquals("Alice Updated", changes.get(1).getAttribute().getString());
+
+        entry.add("cn", "Alternate name");
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> LdapCatalogService.replaceSingleUserValue(request, entry, "cn", "Replacement"));
+    }
+
+    @Test
+    void protectsConfiguredRoleGroupNamesRegardlessOfCase() throws Exception {
+        var profile = new OpenLdapProfile(DirectoryProvider.OPENLDAP, PEOPLE, GROUPS, "uid", "inetOrgPerson",
+                "", "", "cn=operators," + GROUPS, READERS, true, true);
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> profile.requireUnprotectedGroup(profile.groupDn("OPERATORS")));
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> profile.requireUnprotectedGroup(profile.groupDn("READERS")));
+        profile.requireUnprotectedGroup(profile.groupDn("regular"));
+    }
+
+    @Test
     void authorizesOnlyWhenTheDirectoryConfirmsDirectMembership() throws Exception {
-        var profile = new OpenLdapProfile(DirectoryProvider.OPENLDAP, PEOPLE, GROUPS, "uid", "inetOrgPerson", "", READERS, true, true);
+        var profile = new OpenLdapProfile(DirectoryProvider.OPENLDAP, PEOPLE, GROUPS, "uid", "inetOrgPerson", "", "", "", READERS, true, true);
         var connection = mock(LdapConnection.class);
         var user = profile.userDn("alice");
         var group = new Dn(READERS);

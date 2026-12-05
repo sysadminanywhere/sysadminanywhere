@@ -6,6 +6,8 @@ import org.apache.directory.api.ldap.model.entry.Entry;
 import org.apache.directory.api.ldap.model.exception.LdapException;
 import org.apache.directory.api.ldap.model.exception.LdapNoPermissionException;
 import org.apache.directory.api.ldap.model.name.Dn;
+import org.apache.directory.api.ldap.model.message.ModifyDnRequest;
+import org.apache.directory.api.ldap.model.message.ModifyDnRequestImpl;
 import org.apache.directory.ldap.client.api.LdapConnection;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
@@ -24,6 +26,8 @@ import java.util.Locale;
 public final class OpenLdapProfile {
     private final Dn usersDn;
     private final Dn groupsDn;
+    private final LdapName ouBase;
+    private final LdapName policyBase;
     private final String loginAttribute;
     private final String userObjectClass;
     private final List<Dn> adminGroups;
@@ -34,6 +38,8 @@ public final class OpenLdapProfile {
                            @Value("${directory.openldap.groups-dn}") String groups,
                            @Value("${directory.openldap.user-rdn}") String userRdn,
                            @Value("${directory.openldap.user-object-class}") String userObjectClass,
+                           @Value("${directory.openldap.ou-base-dn}") String ouBase,
+                           @Value("${directory.openldap.policy-base-dn}") String policyBase,
                            @Value("${directory.authorization.admin-group-dns:}") String adminGroups,
                            @Value("${directory.openldap.reader-group-dns}") String readerGroups,
                            @Value("${ldap.host.use.ssl:false}") boolean useSsl,
@@ -54,12 +60,16 @@ public final class OpenLdapProfile {
             };
             usersDn = new Dn(users.strip());
             groupsDn = new Dn(groups.strip());
+            this.ouBase = ouBase.isBlank() ? null : new LdapName(ouBase.strip());
+            this.policyBase = policyBase.isBlank() ? null : new LdapName(policyBase.strip());
             LdapName groupBase = new LdapName(groupsDn.getName());
             this.adminGroups = configuredGroups(adminGroups, groupBase);
             this.readerGroups = configuredGroups(readerGroups, groupBase);
         } else {
             usersDn = null;
             groupsDn = null;
+            this.ouBase = null;
+            this.policyBase = null;
             loginAttribute = "uid";
             this.userObjectClass = "inetOrgPerson";
             this.adminGroups = List.of();
@@ -85,6 +95,21 @@ public final class OpenLdapProfile {
 
     Dn groupDn(String group) throws LdapException {
         return new Dn("cn=" + Rdn.escapeValue(group) + "," + groupsDn);
+    }
+
+    void requireUnprotectedGroup(Dn dn) {
+        try {
+            var name = new LdapName(dn.getName());
+            for (var roleGroups : List.of(adminGroups, readerGroups)) {
+                for (Dn group : roleGroups) {
+                    if (name.equals(new LdapName(group.getName()))) {
+                        throw new ResponseStatusException(HttpStatus.CONFLICT, "The group is configured for an application role");
+                    }
+                }
+            }
+        } catch (InvalidNameException exception) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid OpenLDAP group DN", exception);
+        }
     }
 
     String accountName(Entry account) throws InvalidNameException {
@@ -116,6 +141,105 @@ public final class OpenLdapProfile {
             }
         }
         return false;
+    }
+
+    boolean hasPolicyBase() {
+        return policyBase != null;
+    }
+
+    String configuredOuBaseDn() {
+        return ouBase == null ? null : ouBase.toString();
+    }
+
+    Dn policyBaseDn() throws LdapException {
+        if (policyBase == null) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "OpenLDAP password policy base is not configured");
+        }
+        return new Dn(policyBase.toString());
+    }
+
+    Dn assignablePolicyDn(String value) throws LdapException {
+        policyBaseDn();
+        if (value.isBlank() || value.length() > 4096 || value.chars().anyMatch(Character::isISOControl)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid password policy DN");
+        }
+        try {
+            var name = new LdapName(value);
+            if (name.size() != policyBase.size() + 1 || !name.startsWith(policyBase)) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Password policy is outside the configured base");
+            }
+            return new Dn(name.toString());
+        } catch (InvalidNameException exception) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid password policy DN", exception);
+        }
+    }
+
+    String ouBaseDn() {
+        if (ouBase == null) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "OpenLDAP OU base is not configured");
+        }
+        return ouBase.toString();
+    }
+
+    Dn ouDn(String parentDn, String name) throws LdapException {
+        return new Dn("ou=" + Rdn.escapeValue(name) + "," + ouParentDn(parentDn));
+    }
+
+    Dn ouParentDn(String parentDn) throws LdapException {
+        ouBaseDn();
+        if (parentDn != null && (parentDn.length() > 4096 || parentDn.chars().anyMatch(Character::isISOControl))) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid OU parent DN");
+        }
+        try {
+            var parent = parentDn == null || parentDn.isBlank() ? ouBase : new LdapName(parentDn);
+            if (!parent.startsWith(ouBase)) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "OU parent is outside the configured base");
+            }
+            return new Dn(parent.toString());
+        } catch (InvalidNameException exception) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid OU parent DN", exception);
+        }
+    }
+
+    Dn managedOuDn(String unitDn) throws LdapException {
+        var dn = ouParentDn(unitDn);
+        if (dn.size() <= ouBase.size() || !"ou".equalsIgnoreCase(dn.getRdn().getType()) || dn.getRdn().size() != 1) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Specify an OU below the configured base");
+        }
+        return dn;
+    }
+
+    Dn removableOuDn(String unitDn) throws LdapException {
+        var source = managedOuDn(unitDn);
+        try {
+            var name = new LdapName(source.getName());
+            if (new LdapName(usersDn.getName()).startsWith(name) || new LdapName(groupsDn.getName()).startsWith(name)
+                    || (policyBase != null && policyBase.startsWith(name))) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "The OU contains a configured directory base");
+            }
+            return source;
+        } catch (InvalidNameException exception) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid OU DN", exception);
+        }
+    }
+
+    ModifyDnRequest relocateOu(String sourceDn, String parentDn, String name) throws LdapException {
+        var source = removableOuDn(sourceDn);
+        var parent = parentDn == null || parentDn.isBlank() ? source.getParent() : ouParentDn(parentDn);
+        try {
+            if (new LdapName(parent.getName()).startsWith(new LdapName(source.getName()))) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "An OU cannot move under itself");
+            }
+        } catch (InvalidNameException exception) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid OU DN", exception);
+        }
+        var target = new Dn("ou=" + Rdn.escapeValue(name) + "," + parent);
+        var request = new ModifyDnRequestImpl();
+        request.setName(source);
+        request.setNewRdn(target.getRdn());
+        request.setDeleteOldRdn(true);
+        if (!source.getParent().equals(parent)) request.setNewSuperior(parent);
+        return request;
     }
 
     String validateGroupMember(String attribute, String member, boolean add) {

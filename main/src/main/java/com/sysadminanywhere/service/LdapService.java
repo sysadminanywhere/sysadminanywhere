@@ -19,6 +19,10 @@ import com.sysadminanywhere.model.Entry;
 import lombok.SneakyThrows;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.cache.annotation.Cacheable;
+import org.springframework.cache.annotation.CacheEvict;
+import com.sysadminanywhere.common.directory.dto.AdOrganizationalUnitRequest;
+import com.sysadminanywhere.common.directory.dto.AdOrganizationalUnitDescription;
+import com.sysadminanywhere.common.directory.dto.AdOrganizationalUnitLocation;
 import org.springframework.data.domain.*;
 import org.springframework.stereotype.Service;
 
@@ -226,6 +230,26 @@ public class LdapService {
 
     public Boolean login(String userName, String password) {
         return false;
+    }
+
+    @CacheEvict(value = "containers", allEntries = true)
+    public void createOrganizationalUnit(AdOrganizationalUnitRequest request) {
+        ldapServiceClient.createOrganizationalUnit(request);
+    }
+
+    public void updateOrganizationalUnitDescription(String distinguishedName, String description) {
+        ldapServiceClient.updateOrganizationalUnitDescription(distinguishedName,
+                new AdOrganizationalUnitDescription(description));
+    }
+
+    @CacheEvict(value = "containers", allEntries = true)
+    public String relocateOrganizationalUnit(String distinguishedName, AdOrganizationalUnitLocation location) {
+        return ldapServiceClient.relocateOrganizationalUnit(distinguishedName, location);
+    }
+
+    @CacheEvict(value = "containers", allEntries = true)
+    public void deleteEmptyOrganizationalUnit(String distinguishedName) {
+        ldapServiceClient.deleteEmptyOrganizationalUnit(distinguishedName);
     }
 
     @Cacheable(value = "containers")

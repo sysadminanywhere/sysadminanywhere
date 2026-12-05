@@ -1,5 +1,6 @@
 package com.sysadminanywhere.directory.service;
 
+import com.sysadminanywhere.common.directory.dto.FreeIpaGroupSettings;
 import com.sysadminanywhere.common.directory.dto.FreeIpaSudoDto;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.sysadminanywhere.common.directory.dto.FreeIpaPasswordPolicyDto;
@@ -28,6 +29,7 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
+import java.util.Set;
 import java.util.Map;
 
 @Slf4j
@@ -515,9 +517,66 @@ public class FreeIpaAdminService {
         return values;
     }
 
+    public Map<String, List<String>> userDetails(Authentication actor, String username) {
+        return entryDetails(actor, "user_show", userName(username), List.of(
+                "uid", "givenname", "sn", "cn", "mail", "telephonenumber", "title",
+                "manager", "uidnumber", "gidnumber", "homedirectory", "loginshell", "memberof_group", "memberofindirect_group"));
+    }
+
+    public Map<String, List<String>> groupDetails(Authentication actor, String name) {
+        return entryDetails(actor, "group_show", groupName(name), List.of(
+                "cn", "description", "gidnumber", "member_user", "member_group",
+                "memberindirect_user", "memberindirect_group", "membermanager_user", "membermanager_group",
+                "memberof_group", "memberofindirect_group"));
+    }
+
+    private Map<String, List<String>> entryDetails(Authentication actor, String command, String name,
+                                                   List<String> attributes) {
+        return executeResult(actor, cookie -> decodeEntryDetails(
+                rpc(cookie, command, List.of(name), Map.of("all", true, "no_members", false)).path("result"),
+                attributes));
+    }
+
+    static Map<String, List<String>> decodeEntryDetails(JsonNode result, List<String> attributes) throws IOException {
+        if (!result.isObject()) throw new IOException("Invalid FreeIPA entry");
+        var details = new java.util.LinkedHashMap<String, List<String>>();
+        for (String attribute : attributes) {
+            var values = textValues(result, attribute);
+            if (!values.isEmpty()) details.put(attribute, values);
+        }
+        return details;
+    }
+
     public void createUser(Authentication actor, String username, String firstName, String lastName) {
         mutate(actor, "user_add", userName(username),
                 Map.of("givenname", required(firstName), "sn", required(lastName)));
+    }
+
+    public void updateUserAttributes(Authentication actor, String username, Map<String, String> attributes) {
+        String uid = userName(username);
+        var allowed = Set.of("givenname", "sn", "cn", "homedirectory", "loginshell", "mail");
+        var changes = new java.util.LinkedHashMap<String, String>();
+        attributes.forEach((attribute, value) -> {
+            if (!allowed.contains(attribute) || value == null || value.length() > 1024
+                    || value.chars().anyMatch(Character::isISOControl)) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid FreeIPA profile attribute");
+            }
+            String trimmed = value.strip();
+            if (trimmed.isEmpty() && Set.of("givenname", "sn", "cn").contains(attribute)) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "A required FreeIPA attribute cannot be cleared");
+            }
+            changes.put(attribute, trimmed);
+        });
+        if (changes.isEmpty()) return;
+        execute(actor, cookie -> {
+            try {
+                var result = rpc(cookie, "user_mod", List.of(uid), changes).path("result");
+                if (!result.isObject()) throw new IOException("Invalid FreeIPA user update response");
+            } catch (IpaError exception) {
+                if (!exception.name.equals("EmptyModlist")) throw exception;
+            }
+        });
+        log.info("FreeIPA user_mod by {} for {}", actor.getName(), uid);
     }
 
     public void updateEmail(Authentication actor, String username, String email) {
@@ -533,9 +592,33 @@ public class FreeIpaAdminService {
         mutate(actor, "user_del", userName(username), Map.of());
     }
 
-    public void saveGroup(Authentication actor, String name, String description, boolean create) {
-        mutate(actor, create ? "group_add" : "group_mod", groupName(name),
-                Map.of("description", description == null ? "" : description.strip()));
+    public void preserveUser(Authentication actor, String username) {
+        mutate(actor, "user_del", userName(username), Map.of("preserve", true));
+    }
+
+    public void restoreUser(Authentication actor, String username) {
+        String uid = userName(username);
+        execute(actor, cookie -> {
+            if (!rpc(cookie, "user_undel", List.of(uid), Map.of()).path("result").asBoolean()) {
+                throw new IOException("FreeIPA did not confirm user restoration");
+            }
+        });
+        log.info("FreeIPA user_undel by {} for {}", actor.getName(), uid);
+    }
+
+    public void saveGroup(Authentication actor, String name, FreeIpaGroupSettings settings, boolean create) {
+        String group = groupName(name);
+        Long gid = settings.gidNumber();
+        boolean nonPosix = Boolean.FALSE.equals(settings.posix());
+        if ((!create && nonPosix) || (gid != null && (nonPosix || gid < 1 || gid > 4294967294L))) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid FreeIPA POSIX group settings");
+        }
+        var options = new LinkedHashMap<String, Object>();
+        options.put("description", settings.description() == null ? "" : settings.description().strip());
+        if (create && nonPosix) options.put("nonposix", true);
+        if (!create && Boolean.TRUE.equals(settings.posix())) options.put("posix", true);
+        if (gid != null) options.put("gidnumber", gid);
+        mutate(actor, create ? "group_add" : "group_mod", group, options);
     }
 
     public void deleteGroup(Authentication actor, String name) {
@@ -602,8 +685,21 @@ public class FreeIpaAdminService {
         throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Select a local FreeIPA user or group");
     }
 
+    public void changeMemberManager(Authentication actor, String group, String manager, boolean managerGroup,
+                                    boolean add) {
+        String type = managerGroup ? "group" : "user";
+        String name = managerGroup ? groupName(manager) : userName(manager);
+        changeMember(actor, groupName(group), name, type, add, true);
+    }
+
     private void changeMember(Authentication actor, String group, String member, String type, boolean add) {
-        String method = add ? "group_add_member" : "group_remove_member";
+        changeMember(actor, group, member, type, add, false);
+    }
+
+    private void changeMember(Authentication actor, String group, String member, String type, boolean add,
+                              boolean manager) {
+        String method = (add ? "group_add_member" : "group_remove_member") + (manager ? "_manager" : "");
+        String attribute = (manager ? "membermanager_" : "member_") + type;
         execute(actor, cookie -> {
             JsonNode result = rpc(cookie, method, List.of(group), Map.of(type, List.of(member)));
             if (!result.path("completed").isIntegralNumber()) {
@@ -615,7 +711,7 @@ public class FreeIpaAdminService {
             JsonNode current = rpc(cookie, "group_show", List.of(group), Map.of()).path("result");
             if (!current.isObject()) throw new IOException("Invalid FreeIPA group response");
             boolean present = false;
-            for (JsonNode entry : current.path("member_" + type)) {
+            for (JsonNode entry : current.path(attribute)) {
                 if (member.equalsIgnoreCase(entry.asText())) {
                     present = true;
                     break;

@@ -47,12 +47,20 @@ public class SecurityConfig {
                                 .anyRequest().denyAll();
                     } else if (provider == DirectoryProvider.OPENLDAP) {
                         auth.dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
-                                .requestMatchers(HttpMethod.POST, "/api/openldap/groups", "/api/openldap/users").hasRole("ADMIN")
-                                .requestMatchers(HttpMethod.PUT, "/api/openldap/groups/members").hasRole("ADMIN")
+                                .requestMatchers(HttpMethod.POST, "/api/openldap/groups", "/api/openldap/users", "/api/openldap/organizational-units").hasRole("ADMIN")
+                                .requestMatchers(HttpMethod.PUT, "/api/openldap/groups/members",
+                                        "/api/openldap/groups/description", "/api/openldap/organizational-units/description",
+                                        "/api/openldap/users/attributes", "/api/openldap/organizational-units/location",
+                                        "/api/openldap/users/password-policy", "/api/openldap/users/account-lock",
+                                        "/api/openldap/users/password/reset", "/api/openldap/groups/name",
+                                        "/api/openldap/users/login").hasRole("ADMIN")
+                                .requestMatchers(HttpMethod.PUT, "/api/openldap/users/password/change").hasRole("READER")
+                                .requestMatchers(HttpMethod.DELETE, "/api/openldap/organizational-units", "/api/openldap/groups", "/api/openldap/users").hasRole("ADMIN")
                                 .requestMatchers(HttpMethod.GET, "/api/openldap/**").hasRole("READER")
                                 .anyRequest().denyAll();
                     } else {
-                        auth.requestMatchers("/api/freeipa/**", "/api/openldap/**").denyAll()
+                        auth.dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
+                                .requestMatchers("/api/freeipa/**", "/api/openldap/**").denyAll()
                                 .requestMatchers("/api/api-tokens/introspect").permitAll()
                                 .anyRequest().authenticated();
                     }

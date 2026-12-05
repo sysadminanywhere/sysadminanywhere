@@ -1,6 +1,8 @@
 package com.sysadminanywhere.views.management.container;
 
 import com.sysadminanywhere.common.directory.model.Container;
+import com.sysadminanywhere.common.directory.dto.AdOrganizationalUnitRequest;
+import com.sysadminanywhere.common.directory.dto.AdOrganizationalUnitLocation;
 import com.sysadminanywhere.common.directory.model.Containers;
 import com.sysadminanywhere.common.directory.dto.BulkOperationResult;
 import com.sysadminanywhere.control.MenuControl;
@@ -9,6 +11,7 @@ import com.sysadminanywhere.domain.MenuHelper;
 import com.sysadminanywhere.domain.SearchScope;
 import com.sysadminanywhere.model.Entry;
 import com.sysadminanywhere.security.AuthenticatedUser;
+import com.sysadminanywhere.security.UiAuthorization;
 import com.sysadminanywhere.service.*;
 import com.sysadminanywhere.service.LocaleService;
 import com.sysadminanywhere.views.management.computers.AddComputerDialog;
@@ -18,6 +21,7 @@ import com.sysadminanywhere.views.management.users.AddUserDialog;
 import com.vaadin.flow.component.Component;
 import com.vaadin.flow.component.contextmenu.MenuItem;
 import com.vaadin.flow.component.contextmenu.SubMenu;
+import com.vaadin.flow.component.confirmdialog.ConfirmDialog;
 import com.vaadin.flow.component.button.Button;
 import com.vaadin.flow.component.dependency.Uses;
 import com.vaadin.flow.component.dialog.Dialog;
@@ -35,6 +39,8 @@ import com.vaadin.flow.component.orderedlayout.FlexComponent;
 import com.vaadin.flow.component.orderedlayout.HorizontalLayout;
 import com.vaadin.flow.component.orderedlayout.VerticalLayout;
 import com.vaadin.flow.component.splitlayout.SplitLayout;
+import com.vaadin.flow.component.textfield.TextField;
+import com.vaadin.flow.component.textfield.TextArea;
 import com.vaadin.flow.data.renderer.ComponentRenderer;
 import com.vaadin.flow.router.HasDynamicTitle;
 import com.vaadin.flow.router.Route;
@@ -43,7 +49,11 @@ import com.vaadin.flow.theme.lumo.LumoUtility;
 import jakarta.annotation.security.RolesAllowed;
 import org.springframework.context.MessageSource;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.web.client.RestClientException;
 import org.vaadin.tatu.Tree;
+
+import javax.naming.InvalidNameException;
+import javax.naming.ldap.LdapName;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -67,6 +77,7 @@ public class ContainersView extends Div implements MenuControl, HasDynamicTitle 
     private final LocaleService localeService;
 
     private Grid<Entry> grid;
+    private final Tree<Container> tree = new Tree<>(Container::getName);
     private String selected;
 
     public ContainersView(LdapService ldapService,
@@ -94,7 +105,6 @@ public class ContainersView extends Div implements MenuControl, HasDynamicTitle 
         addClassNames("gridwith-filters-view");
         setSizeFull();
 
-        Tree<Container> tree = new Tree<>(Container::getName);
         tree.setHeightFull();
 
         Containers containers = ldapService.getContainers();
@@ -210,13 +220,167 @@ public class ContainersView extends Div implements MenuControl, HasDynamicTitle 
         subMenu.addItem(getMessage("containers_view.contact"), menuItemClickEvent -> {
             addContactDialog(this::refreshGrid).open();
         });
+        if (UiAuthorization.isAdmin()) {
+            subMenu.addItem(getMessage("containers_view.organizational_unit"), event -> createOrganizationalUnit());
+        }
 
         MenuItem actions = menuBar.addItem("⋯");
         actions.getElement().setAttribute("aria-label", getMessage("common.actions"));
         actions.getSubMenu().addItem(getMessage("bulk.move_selected"), event -> confirmBulkMove());
         actions.getSubMenu().addItem(getMessage("common.delete"), event -> confirmBulkDelete());
+        if (UiAuthorization.isAdmin()) {
+            actions.getSubMenu().addItem(getMessage("containers_view.edit_ou_description"),
+                    event -> editOrganizationalUnitDescription());
+            actions.getSubMenu().addItem(getMessage("containers_view.relocate_ou"),
+                    event -> relocateOrganizationalUnit());
+            actions.getSubMenu().addItem(getMessage("containers_view.delete_empty_ou"),
+                    event -> confirmDeleteOrganizationalUnit());
+        }
 
         return menuBar;
+    }
+
+    private void createOrganizationalUnit() {
+        String base = ldapService.getBaseDn();
+        ContainerField parent = new ContainerField(ldapService, messageSource, localeService);
+        parent.setValue(selected == null ? base : selected);
+        Button useRoot = new Button(getMessage("containers_view.use_domain_root"), event -> parent.setValue(base));
+        TextField name = new TextField(getMessage("common.name"));
+        name.setMaxLength(64);
+        name.setRequiredIndicatorVisible(true);
+        TextField description = new TextField(getMessage("common.description"));
+        description.setMaxLength(1024);
+        Dialog dialog = new Dialog();
+        dialog.setHeaderTitle(getMessage("containers_view.organizational_unit"));
+        dialog.add(new VerticalLayout(parent, useRoot, name, description));
+        dialog.getFooter().add(new Button(getMessage("common.cancel"), event -> dialog.close()));
+        dialog.getFooter().add(new Button(getMessage("common.save"), event -> {
+            if (name.getValue().isBlank()) {
+                name.setInvalid(true);
+                return;
+            }
+            try {
+                ldapService.createOrganizationalUnit(new AdOrganizationalUnitRequest(
+                        parent.getValue(), name.getValue(), description.getValue()));
+            } catch (RestClientException exception) {
+                Notification.show(getMessage("containers_view.ou_create_failed"));
+                return;
+            }
+            dialog.close();
+            reloadTree();
+        }));
+        dialog.open();
+    }
+
+    private void editOrganizationalUnitDescription() {
+        String dn = selected;
+        var unit = readOrganizationalUnit(dn);
+        if (unit == null) return;
+        var attribute = unit.getAttributes().get("description");
+        String current = attribute instanceof List<?> values
+                ? (values.isEmpty() ? "" : values.getFirst().toString())
+                : java.util.Objects.toString(attribute, "");
+        Dialog dialog = new Dialog();
+        dialog.setHeaderTitle(getMessage("containers_view.edit_ou_description"));
+        TextArea description = new TextArea(getMessage("common.description"));
+        description.setMaxLength(1024);
+        description.setValue(current);
+        dialog.add(description);
+        dialog.getFooter().add(new Button(getMessage("common.cancel"), event -> dialog.close()));
+        dialog.getFooter().add(new Button(getMessage("common.save"), event -> {
+            try {
+                if (!current.equals(description.getValue())) {
+                    ldapService.updateOrganizationalUnitDescription(dn, description.getValue());
+                }
+                dialog.close();
+            } catch (RestClientException exception) {
+                Notification.show(getMessage("common.error"));
+            }
+        }));
+        dialog.open();
+    }
+
+    private com.sysadminanywhere.common.directory.dto.EntryDto readOrganizationalUnit(String dn) {
+        var units = dn == null ? null : ldapService.search(dn, "(objectClass=organizationalUnit)", SearchScope.OBJECT);
+        if (units != null && !units.isEmpty()) return units.getFirst();
+        Notification.show(getMessage("containers_view.select_ou"));
+        return null;
+    }
+
+    private void relocateOrganizationalUnit() {
+        var unit = readOrganizationalUnit(selected);
+        if (unit == null) return;
+        String dn = unit.getDn();
+        LdapName source;
+        try {
+            source = new LdapName(dn);
+        } catch (InvalidNameException exception) {
+            Notification.show(getMessage("common.error"));
+            return;
+        }
+        ContainerField parent = new ContainerField(ldapService, messageSource, localeService);
+        parent.setValue(source.getPrefix(source.size() - 1).toString());
+        Button useRoot = new Button(getMessage("containers_view.use_domain_root"),
+                event -> parent.setValue(ldapService.getBaseDn()));
+        TextField name = new TextField(getMessage("common.name"));
+        name.setMaxLength(64);
+        name.setRequiredIndicatorVisible(true);
+        name.setValue(source.getRdn(source.size() - 1).getValue().toString());
+        Dialog dialog = new Dialog();
+        dialog.setHeaderTitle(getMessage("containers_view.relocate_ou"));
+        dialog.add(new VerticalLayout(new Paragraph(getMessage("containers_view.relocate_ou_subtree")), parent, useRoot, name));
+        dialog.getFooter().add(new Button(getMessage("common.cancel"), event -> dialog.close()));
+        dialog.getFooter().add(new Button(getMessage("common.save"), event -> {
+            if (name.getValue().isBlank()) {
+                name.setInvalid(true);
+                return;
+            }
+            try {
+                selected = ldapService.relocateOrganizationalUnit(dn,
+                        new AdOrganizationalUnitLocation(parent.getValue(), name.getValue()));
+            } catch (RestClientException exception) {
+                Notification.show(getMessage("containers_view.relocate_ou_failed"));
+                return;
+            }
+            dialog.close();
+            reloadTree();
+        }));
+        dialog.open();
+    }
+
+    private void confirmDeleteOrganizationalUnit() {
+        String dn = selected;
+        if (readOrganizationalUnit(dn) == null) return;
+        ConfirmDialog dialog = new ConfirmDialog();
+        dialog.setHeader(getMessage("containers_view.delete_empty_ou"));
+        dialog.setText(getMessage("containers_view.delete_empty_ou_confirm", dn));
+        dialog.setCancelable(true);
+        dialog.setCancelText(getMessage("common.cancel"));
+        dialog.setConfirmText(getMessage("common.delete"));
+        dialog.setConfirmButtonTheme("error primary");
+        dialog.addConfirmListener(event -> {
+            try {
+                ldapService.deleteEmptyOrganizationalUnit(dn);
+            } catch (org.springframework.web.client.HttpClientErrorException.Conflict exception) {
+                Notification.show(getMessage("containers_view.ou_not_empty"));
+                return;
+            } catch (RestClientException exception) {
+                Notification.show(getMessage("common.error"));
+                return;
+            }
+            if (dn.equals(selected)) selected = null;
+            reloadTree();
+        });
+        dialog.open();
+    }
+
+    private void reloadTree() {
+        var containers = ldapService.getContainers();
+        tree.setItems(containers.getRootContainers(), containers::getChildContainers);
+        containers.getContainers().stream()
+                .filter(container -> container.getDistinguishedName().equalsIgnoreCase(selected))
+                .findFirst().ifPresent(container -> tree.asSingleSelect().setValue(container));
+        refreshGrid();
     }
 
     private void confirmBulkDelete() {

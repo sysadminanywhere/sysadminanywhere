@@ -1,6 +1,8 @@
 package com.sysadminanywhere.common.directory.dto;
 
 public record OpenLdapGroupDto(String name, Type type, Integer gidNumber, String initialMember) {
+    public record Rename(String name) {}
+
     public enum Type {
         NAMES("groupOfNames", "member"),
         UNIQUE_NAMES("groupOfUniqueNames", "uniqueMember"),

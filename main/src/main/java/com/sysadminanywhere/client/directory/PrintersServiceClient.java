@@ -3,6 +3,7 @@ package com.sysadminanywhere.client.directory;
 import com.sysadminanywhere.common.PageResponse;
 import com.sysadminanywhere.common.directory.dto.BulkDeleteDto;
 import com.sysadminanywhere.common.directory.dto.BulkOperationResult;
+import com.sysadminanywhere.common.directory.dto.PrinterMetadata;
 import com.sysadminanywhere.common.directory.model.PrinterEntry;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -25,6 +26,9 @@ public interface PrintersServiceClient {
 
     @GetExchange("/api/printers/{cn}")
     PrinterEntry getByCN(@PathVariable String cn);
+
+    @PostExchange("/api/printers/metadata")
+    void updateMetadata(@RequestParam String distinguishedName, @RequestBody PrinterMetadata metadata);
 
     @DeleteExchange("/api/printers")
     void delete(@RequestParam String distinguishedName);

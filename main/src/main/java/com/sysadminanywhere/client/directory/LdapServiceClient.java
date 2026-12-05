@@ -2,8 +2,12 @@ package com.sysadminanywhere.client.directory;
 
 import com.sysadminanywhere.common.PageResponse;
 import com.sysadminanywhere.common.directory.dto.AuditDto;
+import com.sysadminanywhere.common.directory.dto.AdOrganizationalUnitRequest;
+import com.sysadminanywhere.common.directory.dto.AdOrganizationalUnitDescription;
+import com.sysadminanywhere.common.directory.dto.AdOrganizationalUnitLocation;
 import com.sysadminanywhere.common.directory.dto.EntryDto;
 import com.sysadminanywhere.common.directory.dto.GroupPolicyLinkDto;
+import com.sysadminanywhere.common.directory.dto.GroupPolicyInheritanceReport;
 import com.sysadminanywhere.common.directory.dto.PasswordPolicyDto;
 import com.sysadminanywhere.common.directory.dto.PasswordPolicySettingsDto;
 import com.sysadminanywhere.common.directory.dto.GroupPolicyTargetDto;
@@ -81,6 +85,10 @@ public interface LdapServiceClient {
     @GetExchange("/api/ldap/group-policies/inheritance")
     List<GroupPolicyLinkDto> getGroupPolicyInheritance(@RequestParam String targetDn);
 
+    @GetExchange("/api/ldap/group-policies/inheritance/report")
+    GroupPolicyInheritanceReport getGroupPolicyInheritanceReport(@RequestParam String targetDn,
+            @RequestParam(required = false) String siteDn);
+
     @GetExchange("/api/ldap/audit")
     ResponseEntity<PageResponse<AuditDto>> getAudit(@RequestParam int page, @RequestParam int size, @RequestParam String sort, @RequestParam Map<String, String> filters);
 
@@ -110,6 +118,20 @@ public interface LdapServiceClient {
 
     @PostExchange("/api/ldap/members/bulk")
     BulkOperationResult bulkChangeMembers(@RequestBody BulkGroupMembershipDto request);
+
+    @PostExchange("/api/ldap/organizational-units")
+    String createOrganizationalUnit(@RequestBody AdOrganizationalUnitRequest request);
+
+    @PutExchange("/api/ldap/organizational-units/description")
+    void updateOrganizationalUnitDescription(@RequestParam String distinguishedName,
+                                            @RequestBody AdOrganizationalUnitDescription request);
+
+    @PutExchange("/api/ldap/organizational-units/location")
+    String relocateOrganizationalUnit(@RequestParam String distinguishedName,
+                                     @RequestBody AdOrganizationalUnitLocation request);
+
+    @DeleteExchange("/api/ldap/organizational-units")
+    void deleteEmptyOrganizationalUnit(@RequestParam String distinguishedName);
 
     @PostExchange("/api/ldap/move/bulk")
     BulkOperationResult bulkMove(@RequestBody BulkMoveDto request);

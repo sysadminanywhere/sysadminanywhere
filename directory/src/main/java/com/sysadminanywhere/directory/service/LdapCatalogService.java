@@ -2,8 +2,12 @@ package com.sysadminanywhere.directory.service;
 
 import com.sysadminanywhere.common.directory.dto.DirectorySearchResult;
 import com.sysadminanywhere.common.directory.dto.OpenLdapGroupDto;
+import com.sysadminanywhere.common.directory.dto.OpenLdapOuDto;
+import com.sysadminanywhere.common.directory.dto.OpenLdapCapabilities;
+import com.sysadminanywhere.common.directory.dto.OpenLdapPasswordPolicyDto;
 import com.sysadminanywhere.common.directory.dto.OpenLdapSchemaDto;
 import com.sysadminanywhere.common.directory.dto.OpenLdapUserDto;
+import org.apache.directory.api.ldap.extras.extended.pwdModify.PasswordModifyRequestImpl;
 import org.apache.directory.api.ldap.model.entry.Attribute;
 import org.apache.directory.api.ldap.model.entry.DefaultEntry;
 import org.apache.directory.api.ldap.model.entry.DefaultModification;
@@ -11,7 +15,12 @@ import org.apache.directory.api.ldap.model.entry.ModificationOperation;
 import org.apache.directory.api.ldap.model.entry.Entry;
 import org.apache.directory.api.ldap.model.entry.Value;
 import org.apache.directory.api.ldap.model.exception.LdapException;
+import org.apache.directory.api.ldap.model.exception.LdapInvalidDnException;
+import org.apache.directory.api.ldap.model.exception.LdapNoPermissionException;
 import org.apache.directory.api.ldap.model.message.AddRequestImpl;
+import org.apache.directory.api.ldap.model.message.DeleteRequestImpl;
+import org.apache.directory.api.ldap.model.message.ModifyDnRequestImpl;
+import org.apache.directory.api.ldap.model.message.ModifyRequest;
 import org.apache.directory.api.ldap.model.message.ModifyRequestImpl;
 import org.apache.directory.api.ldap.model.message.ResultCodeEnum;
 import org.apache.directory.api.ldap.model.message.SearchRequest;
@@ -19,17 +28,26 @@ import org.apache.directory.api.ldap.model.message.SearchRequestImpl;
 import org.apache.directory.api.ldap.model.message.SearchResultEntry;
 import org.apache.directory.api.ldap.model.message.SearchScope;
 import org.apache.directory.api.ldap.model.name.Dn;
+import org.apache.directory.ldap.client.api.LdapConnection;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
+import java.util.LinkedHashMap;
 
 @Service
 public class LdapCatalogService {
     private static final int SEARCH_LIMIT = 100;
+    private static final List<String> PASSWORD_POLICY_FIELDS = List.of(
+            "pwdMinLength", "pwdCheckQuality", "pwdInHistory", "pwdMinAge", "pwdMaxAge",
+            "pwdExpireWarning", "pwdGraceAuthNLimit", "pwdMaxFailure", "pwdFailureCountInterval",
+            "pwdLockout", "pwdLockoutDuration", "pwdMustChange", "pwdAllowUserChange", "pwdSafeModify");
 
     private final FreeIpaProfile freeIpa;
     private final OpenLdapProfile openLdap;
@@ -109,9 +127,500 @@ public class LdapCatalogService {
         return new OpenLdapUserDto.Profile(openLdap.loginAttribute(), openLdap.userObjectClass());
     }
 
+    public OpenLdapPasswordPolicyDto.Listing openLdapPasswordPolicies() throws LdapException {
+        ensureOpenLdap();
+        var base = openLdap.policyBaseDn();
+        return ldapService.executeAsCatalogUser(connection -> {
+            var request = new SearchRequestImpl();
+            request.setBase(base);
+            request.setScope(SearchScope.ONELEVEL);
+            request.setFilter("(objectClass=pwdPolicy)");
+            request.setSizeLimit(SEARCH_LIMIT + 1L);
+            request.setTimeLimit(10);
+            request.addAttributes("cn");
+            List<OpenLdapPasswordPolicyDto.Choice> policies = new ArrayList<>();
+            try (var cursor = connection.search(request)) {
+                while (cursor.next()) {
+                    if (cursor.get() instanceof SearchResultEntry result) {
+                        var entry = result.getEntry();
+                        policies.add(new OpenLdapPasswordPolicyDto.Choice(entry.getDn().getName(), text(entry, "cn")));
+                    }
+                }
+                var code = cursor.getSearchResultDone().getLdapResult().getResultCode();
+                if (code == ResultCodeEnum.NO_SUCH_OBJECT) {
+                    throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Password policy base is unavailable");
+                }
+                if (code == ResultCodeEnum.INSUFFICIENT_ACCESS_RIGHTS) {
+                    throw new ResponseStatusException(HttpStatus.FORBIDDEN, "LDAP denied access to the password policy base");
+                }
+                if (code != ResultCodeEnum.SUCCESS && code != ResultCodeEnum.SIZE_LIMIT_EXCEEDED) {
+                    throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "LDAP could not list password policies");
+                }
+                policies.sort(Comparator.comparing(OpenLdapPasswordPolicyDto.Choice::name, String.CASE_INSENSITIVE_ORDER));
+                return new OpenLdapPasswordPolicyDto.Listing(policies.stream().limit(SEARCH_LIMIT).toList(),
+                        policies.size() > SEARCH_LIMIT || code == ResultCodeEnum.SIZE_LIMIT_EXCEEDED);
+            }
+        });
+    }
+
+    public void assignOpenLdapPasswordPolicy(String login, OpenLdapPasswordPolicyDto.Assignment assignment) throws LdapException {
+        ensureOpenLdap();
+        openLdap.policyBaseDn();
+        var userDn = openLdapUserDn(login);
+        if (assignment.clear() == (assignment.policyDn() != null)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Specify a policy DN or explicitly clear the assignment");
+        }
+        var target = assignment.clear() ? null : openLdap.assignablePolicyDn(assignment.policyDn());
+        ldapService.executeAsCatalogUser(connection -> {
+            requireOpenLdapUser(connection.lookup(userDn, "objectClass"));
+            if (target != null && !OpenLdapProfile.objectClass(connection.lookup(target, "objectClass"), "pwdPolicy")) {
+                throw new ResponseStatusException(HttpStatus.NOT_FOUND, "LDAP password policy not found");
+            }
+            var request = new ModifyRequestImpl();
+            request.setName(userDn);
+            String[] values = target == null ? new String[0] : new String[]{target.getName()};
+            request.addModification(new DefaultModification(ModificationOperation.REPLACE_ATTRIBUTE, "pwdPolicySubentry", values));
+            var code = connection.modify(request).getLdapResult().getResultCode();
+            if (code == ResultCodeEnum.SUCCESS) return null;
+            throw switch (code) {
+                case INSUFFICIENT_ACCESS_RIGHTS -> new ResponseStatusException(HttpStatus.FORBIDDEN, "LDAP denied the policy assignment");
+                case NO_SUCH_OBJECT -> new ResponseStatusException(HttpStatus.NOT_FOUND, "LDAP user not found");
+                case UNDEFINED_ATTRIBUTE_TYPE, UNWILLING_TO_PERFORM, OBJECT_CLASS_VIOLATION, CONSTRAINT_VIOLATION ->
+                        new ResponseStatusException(HttpStatus.CONFLICT, "LDAP did not accept the password policy assignment");
+                default -> new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "LDAP could not assign the password policy");
+            };
+        });
+    }
+
+    public void changeOpenLdapPassword(String currentPassword, String newPassword) {
+        ensureOpenLdap();
+        validatePasswordInput(currentPassword);
+        validatePasswordInput(newPassword);
+        ldapService.executeAsCatalogUser(connection -> {
+            modifyOpenLdapPassword(connection, null, currentPassword, newPassword);
+            return null;
+        });
+    }
+
+    public void resetOpenLdapPassword(String login, String newPassword) throws LdapException {
+        ensureOpenLdap();
+        validatePasswordInput(newPassword);
+        var target = openLdapUserDn(login);
+        ldapService.executeAsCatalogUser(connection -> {
+            requireOpenLdapUser(connection.lookup(target, "objectClass"));
+            modifyOpenLdapPassword(connection, target, null, newPassword);
+            return null;
+        });
+    }
+
+    private static void validatePasswordInput(String password) {
+        if (password == null || password.isBlank() || password.length() > 1024 || password.indexOf(0) >= 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid password input");
+        }
+    }
+
+    private static void modifyOpenLdapPassword(LdapConnection connection, Dn target, String currentPassword, String newPassword) {
+        var request = new PasswordModifyRequestImpl();
+        if (target != null) request.setUserIdentity(target.getName().getBytes(StandardCharsets.UTF_8));
+        byte[] current = currentPassword == null ? null : currentPassword.getBytes(StandardCharsets.UTF_8);
+        byte[] replacement = newPassword.getBytes(StandardCharsets.UTF_8);
+        if (current != null) request.setOldPassword(current);
+        request.setNewPassword(replacement);
+        ResultCodeEnum code;
+        try {
+            code = connection.extended(request).getLdapResult().getResultCode();
+        } catch (LdapException exception) {
+            // Password-bearing protocol exceptions are deliberately omitted from the application log.
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "LDAP could not complete the password operation");
+        } finally {
+            if (current != null) Arrays.fill(current, (byte) 0);
+            Arrays.fill(replacement, (byte) 0);
+        }
+        if (code == ResultCodeEnum.SUCCESS) return;
+        throw switch (code) {
+            case INSUFFICIENT_ACCESS_RIGHTS -> new ResponseStatusException(HttpStatus.FORBIDDEN, "LDAP denied the password operation");
+            case INVALID_CREDENTIALS -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "LDAP rejected the current password");
+            case NO_SUCH_OBJECT -> new ResponseStatusException(HttpStatus.NOT_FOUND, "LDAP user not found");
+            case CONSTRAINT_VIOLATION, UNWILLING_TO_PERFORM, INVALID_ATTRIBUTE_SYNTAX ->
+                    new ResponseStatusException(HttpStatus.CONFLICT, "LDAP rejected the password operation under its directory policy");
+            case PROTOCOL_ERROR, UNAVAILABLE_CRITICAL_EXTENSION ->
+                    new ResponseStatusException(HttpStatus.NOT_IMPLEMENTED, "LDAP Password Modify is not available");
+            default -> new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "LDAP could not complete the password operation");
+        };
+    }
+
+    public void changeOpenLdapAccountLock(String login, OpenLdapPasswordPolicyDto.AccountAction action) throws LdapException {
+        ensureOpenLdap();
+        openLdap.policyBaseDn();
+        var userDn = openLdapUserDn(login);
+        ldapService.executeAsCatalogUser(connection -> {
+            requireOpenLdapUser(connection.lookup(userDn, "objectClass"));
+            var request = new ModifyRequestImpl();
+            request.setName(userDn);
+            String[] values = switch (action) {
+                case LOCK -> new String[]{"000001010000Z"};
+                case UNLOCK -> new String[0];
+            };
+            request.addModification(new DefaultModification(ModificationOperation.REPLACE_ATTRIBUTE, "pwdAccountLockedTime", values));
+            var code = connection.modify(request).getLdapResult().getResultCode();
+            if (code == ResultCodeEnum.SUCCESS) return null;
+            throw switch (code) {
+                case INSUFFICIENT_ACCESS_RIGHTS -> new ResponseStatusException(HttpStatus.FORBIDDEN, "LDAP denied the account lock change");
+                case NO_SUCH_OBJECT -> new ResponseStatusException(HttpStatus.NOT_FOUND, "LDAP user not found");
+                case UNDEFINED_ATTRIBUTE_TYPE, UNWILLING_TO_PERFORM, OBJECT_CLASS_VIOLATION, CONSTRAINT_VIOLATION ->
+                        new ResponseStatusException(HttpStatus.CONFLICT, "LDAP rejected the ppolicy account lock change");
+                default -> new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "LDAP could not change the account lock");
+            };
+        });
+    }
+
+    public OpenLdapPasswordPolicyDto openLdapUserPasswordPolicy(String login) throws LdapException {
+        ensureOpenLdap();
+        var userDn = openLdapUserDn(login);
+        return ldapService.executeAsCatalogUser(connection -> {
+            var user = requireOpenLdapUser(connection.lookup(userDn, "objectClass", "pwdPolicySubentry", "pwdAccountLockedTime"));
+            String reference = text(user, "pwdPolicySubentry");
+            String lockedTime = text(user, "pwdAccountLockedTime");
+            String lock = lockedTime.isBlank() ? null : lockedTime;
+            if (reference.isBlank()) {
+                return new OpenLdapPasswordPolicyDto(OpenLdapPasswordPolicyDto.Status.NO_VISIBLE_ASSIGNMENT, null, Map.of(), lock);
+            }
+            List<String> fields = new ArrayList<>(PASSWORD_POLICY_FIELDS);
+            fields.add("objectClass");
+            Entry policy;
+            try {
+                policy = connection.lookup(new Dn(reference), fields.toArray(String[]::new));
+            } catch (LdapNoPermissionException | LdapInvalidDnException exception) {
+                policy = null;
+            }
+            if (!OpenLdapProfile.objectClass(policy, "pwdPolicy")) {
+                return new OpenLdapPasswordPolicyDto(OpenLdapPasswordPolicyDto.Status.UNAVAILABLE, reference, Map.of(), lock);
+            }
+            var settings = new LinkedHashMap<String, String>();
+            for (String field : PASSWORD_POLICY_FIELDS) {
+                String value = text(policy, field);
+                if (!value.isBlank()) settings.put(field, value);
+            }
+            return new OpenLdapPasswordPolicyDto(OpenLdapPasswordPolicyDto.Status.VISIBLE, reference, settings, lock);
+        });
+    }
+
+    public OpenLdapUserDto.Details openLdapUserDetails(String login) throws LdapException {
+        ensureOpenLdap();
+        var dn = openLdapUserDn(login);
+        boolean posix = "posixAccount".equals(openLdap.userObjectClass());
+        return ldapService.executeAsCatalogUser(connection -> {
+            String detail = posix ? "homeDirectory" : "sn";
+            var entry = requireOpenLdapUser(connection.lookup(dn, "objectClass", "cn", detail));
+            var attributes = new OpenLdapUserDto.Attributes(text(entry, "cn"), posix ? null : text(entry, "sn"),
+                    posix ? text(entry, "homeDirectory") : null);
+            return new OpenLdapUserDto.Details(login, openLdapUserProfile(), attributes);
+        });
+    }
+
+    public void updateOpenLdapUserAttributes(String login, OpenLdapUserDto.Attributes change) throws LdapException {
+        ensureOpenLdap();
+        Dn dn = openLdapUserDn(login);
+        boolean posix = "posixAccount".equals(openLdap.userObjectClass());
+        boolean cnLogin = "cn".equals(openLdap.loginAttribute());
+        if (cnLogin ? change.commonName() != null : !validUserField(change.commonName(), 256)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid common name or it is part of the login DN");
+        }
+        if (posix ? change.surname() != null || !validUserField(change.homeDirectory(), 1024)
+                || !change.homeDirectory().startsWith("/") : change.homeDirectory() != null
+                || !validUserField(change.surname(), 256)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid attributes for the configured user profile");
+        }
+        ldapService.executeAsCatalogUser(connection -> {
+            String detail = posix ? "homeDirectory" : "sn";
+            var entry = requireOpenLdapUser(connection.lookup(dn, "objectClass", "cn", detail));
+            var request = new ModifyRequestImpl();
+            request.setName(dn);
+            if (!cnLogin) replaceSingleUserValue(request, entry, "cn", change.commonName());
+            replaceSingleUserValue(request, entry, detail, posix ? change.homeDirectory() : change.surname());
+            if (!request.getModifications().isEmpty()) {
+                var code = connection.modify(request).getLdapResult().getResultCode();
+                if (code != ResultCodeEnum.SUCCESS) {
+                    throw switch (code) {
+                        case INSUFFICIENT_ACCESS_RIGHTS -> new ResponseStatusException(HttpStatus.FORBIDDEN, "LDAP denied the user update");
+                        case NO_SUCH_OBJECT -> new ResponseStatusException(HttpStatus.NOT_FOUND, "LDAP user not found");
+                        case NO_SUCH_ATTRIBUTE, ATTRIBUTE_OR_VALUE_EXISTS, OBJECT_CLASS_VIOLATION, CONSTRAINT_VIOLATION ->
+                                new ResponseStatusException(HttpStatus.CONFLICT, "The user changed or its schema rejected the update");
+                        case INVALID_ATTRIBUTE_SYNTAX -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid LDAP user attribute");
+                        default -> new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "LDAP could not update the user");
+                    };
+                }
+            }
+            return null;
+        });
+    }
+
+    private Entry requireOpenLdapUser(Entry entry) {
+        if (!OpenLdapProfile.objectClass(entry, openLdap.userObjectClass())) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "LDAP user not found");
+        }
+        return entry;
+    }
+
+    private Dn openLdapUserDn(String login) throws LdapException {
+        if (!validUserField(login, 256)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid login");
+        }
+        return openLdap.userDn(login);
+    }
+
+    static void replaceSingleUserValue(ModifyRequest request, Entry entry, String attribute, String replacement)
+            throws LdapException {
+        Attribute current = entry.get(attribute);
+        if (current == null || current.size() != 1) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "A readable single-valued user attribute is required");
+        }
+        String value = current.getString();
+        if (!replacement.equals(value)) {
+            request.addModification(new DefaultModification(ModificationOperation.REMOVE_ATTRIBUTE, attribute, value));
+            request.addModification(new DefaultModification(ModificationOperation.ADD_ATTRIBUTE, attribute, replacement));
+        }
+    }
+
     public void createOpenLdapUser(OpenLdapUserDto user) throws LdapException {
         ensureOpenLdap();
         addOpenLdapEntry(newOpenLdapUserEntry(user));
+    }
+
+    public OpenLdapCapabilities openLdapCapabilities(boolean operator) {
+        ensureOpenLdap();
+        String base = openLdap.configuredOuBaseDn();
+        return ldapService.executeAsCatalogUser(connection ->
+                new OpenLdapCapabilities(base, operator && base != null, operator && openLdap.hasPolicyBase()));
+    }
+
+    public OpenLdapOuDto.Scope openLdapOuScope() {
+        ensureOpenLdap();
+        return new OpenLdapOuDto.Scope(openLdap.ouBaseDn());
+    }
+
+    public OpenLdapOuDto.Listing openLdapOrganizationalUnits(String parentDn) throws LdapException {
+        ensureOpenLdap();
+        var parent = openLdap.ouParentDn(parentDn);
+        return ldapService.executeAsCatalogUser(connection -> {
+            var request = new SearchRequestImpl();
+            request.setBase(parent);
+            request.setScope(SearchScope.ONELEVEL);
+            request.setFilter("(objectClass=organizationalUnit)");
+            request.setSizeLimit(SEARCH_LIMIT + 1L);
+            request.setTimeLimit(10);
+            request.addAttributes("ou", "description");
+
+            List<OpenLdapOuDto.Entry> entries = new ArrayList<>();
+            try (var cursor = connection.search(request)) {
+                while (cursor.next()) {
+                    if (cursor.get() instanceof SearchResultEntry result) {
+                        Entry entry = result.getEntry();
+                        entries.add(new OpenLdapOuDto.Entry(entry.getDn().getName(), text(entry, "ou"),
+                                text(entry, "description")));
+                    }
+                }
+                var code = cursor.getSearchResultDone().getLdapResult().getResultCode();
+                if (code == ResultCodeEnum.NO_SUCH_OBJECT) {
+                    throw new ResponseStatusException(HttpStatus.NOT_FOUND, "LDAP OU parent is not accessible");
+                }
+                if (code == ResultCodeEnum.INSUFFICIENT_ACCESS_RIGHTS) {
+                    throw new ResponseStatusException(HttpStatus.FORBIDDEN, "LDAP denied access to the OU parent");
+                }
+                if (code != ResultCodeEnum.SUCCESS && code != ResultCodeEnum.SIZE_LIMIT_EXCEEDED) {
+                    throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Could not read LDAP organizational units");
+                }
+                entries.sort(Comparator.comparing(OpenLdapOuDto.Entry::name, String.CASE_INSENSITIVE_ORDER));
+                return new OpenLdapOuDto.Listing(parent.getName(), entries.stream().limit(SEARCH_LIMIT).toList(),
+                        entries.size() > SEARCH_LIMIT || code == ResultCodeEnum.SIZE_LIMIT_EXCEEDED);
+            }
+        });
+    }
+
+    public void createOpenLdapOu(OpenLdapOuDto unit) throws LdapException {
+        ensureOpenLdap();
+        addOpenLdapEntry(newOpenLdapOuEntry(unit));
+    }
+
+    Entry newOpenLdapOuEntry(OpenLdapOuDto unit) throws LdapException {
+        if (!validUserField(unit.name(), 255)
+                || (unit.description() != null && !validUserField(unit.description(), 1024))) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid OU name or description");
+        }
+        var entry = new DefaultEntry(openLdap.ouDn(unit.parentDn(), unit.name()));
+        entry.add("objectClass", "top", "organizationalUnit");
+        entry.add("ou", unit.name());
+        if (unit.description() != null) entry.add("description", unit.description());
+        return entry;
+    }
+
+    public void deleteOpenLdapOu(String unitDn) throws LdapException {
+        ensureOpenLdap();
+        var dn = openLdap.removableOuDn(unitDn);
+        ldapService.executeAsCatalogUser(connection -> {
+            if (!OpenLdapProfile.objectClass(connection.lookup(dn, "objectClass"), "organizationalUnit")) {
+                throw new ResponseStatusException(HttpStatus.NOT_FOUND, "LDAP OU not found");
+            }
+            var request = new DeleteRequestImpl();
+            request.setName(dn);
+            var code = connection.delete(request).getLdapResult().getResultCode();
+            if (code == ResultCodeEnum.SUCCESS) return null;
+            throw switch (code) {
+                case INSUFFICIENT_ACCESS_RIGHTS -> new ResponseStatusException(HttpStatus.FORBIDDEN, "LDAP denied OU deletion");
+                case NO_SUCH_OBJECT -> new ResponseStatusException(HttpStatus.NOT_FOUND, "LDAP OU not found");
+                case NOT_ALLOWED_ON_NON_LEAF ->
+                        new ResponseStatusException(HttpStatus.CONFLICT, "Only an empty OU can be deleted");
+                default -> new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "LDAP could not delete the OU");
+            };
+        });
+    }
+
+    public void relocateOpenLdapOu(String sourceDn, OpenLdapOuDto.Relocation location) throws LdapException {
+        ensureOpenLdap();
+        if (!validUserField(location.name(), 255)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid OU name");
+        }
+        var request = openLdap.relocateOu(sourceDn, location.parentDn(), location.name());
+        ldapService.executeAsCatalogUser(connection -> {
+            var source = connection.lookup(request.getName(), "objectClass");
+            if (!OpenLdapProfile.objectClass(source, "organizationalUnit")) {
+                throw new ResponseStatusException(HttpStatus.NOT_FOUND, "LDAP OU not found");
+            }
+            var parent = request.getNewSuperior();
+            if (parent == null && request.getName().getRdn().getName().equals(request.getNewRdn().getName())) return null;
+            if (parent != null && !parent.equals(new Dn(openLdap.ouBaseDn()))
+                    && !OpenLdapProfile.objectClass(connection.lookup(parent, "objectClass"), "organizationalUnit")) {
+                throw new ResponseStatusException(HttpStatus.NOT_FOUND, "LDAP destination OU not found");
+            }
+            var code = connection.modifyDn(request).getLdapResult().getResultCode();
+            if (code == ResultCodeEnum.SUCCESS) return null;
+            throw switch (code) {
+                case INSUFFICIENT_ACCESS_RIGHTS -> new ResponseStatusException(HttpStatus.FORBIDDEN, "LDAP denied the OU move");
+                case NO_SUCH_OBJECT -> new ResponseStatusException(HttpStatus.NOT_FOUND, "LDAP OU or parent not found");
+                case ENTRY_ALREADY_EXISTS, NOT_ALLOWED_ON_NON_LEAF, UNWILLING_TO_PERFORM, OBJECT_CLASS_VIOLATION, CONSTRAINT_VIOLATION ->
+                        new ResponseStatusException(HttpStatus.CONFLICT, "LDAP schema, subtree rules or a duplicate entry prevented the OU move");
+                case NAMING_VIOLATION, INVALID_DN_SYNTAX -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid OU destination");
+                default -> new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "LDAP could not move the OU");
+            };
+        });
+    }
+
+    public void updateOpenLdapOuDescription(String unitDn, String description) throws LdapException {
+        ensureOpenLdap();
+        updateOpenLdapDescription(openLdap.managedOuDn(unitDn), description,
+                entry -> OpenLdapProfile.objectClass(entry, "organizationalUnit"));
+    }
+
+    public void renameOpenLdapGroup(String group, String name) throws LdapException {
+        ensureOpenLdap();
+        validateOpenLdapGroupName(group);
+        validateOpenLdapGroupName(name);
+        var source = openLdap.groupDn(group);
+        var target = openLdap.groupDn(name);
+        openLdap.requireUnprotectedGroup(source);
+        openLdap.requireUnprotectedGroup(target);
+        ldapService.executeAsCatalogUser(connection -> {
+            requireOpenLdapGroup(connection.lookup(source, "objectClass"));
+            if (group.equals(name)) return null;
+            renameOpenLdapEntry(connection, source, target);
+            return null;
+        });
+    }
+
+    public void deleteOpenLdapGroup(String group) throws LdapException {
+        ensureOpenLdap();
+        validateOpenLdapGroupName(group);
+        var dn = openLdap.groupDn(group);
+        openLdap.requireUnprotectedGroup(dn);
+        ldapService.executeAsCatalogUser(connection -> {
+            requireOpenLdapGroup(connection.lookup(dn, "objectClass"));
+            deleteOpenLdapEntry(connection, dn);
+            return null;
+        });
+    }
+
+    private static void requireOpenLdapGroup(Entry entry) {
+        if (OpenLdapProfile.catalogMemberAttribute(entry) == null) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "LDAP group not found");
+        }
+    }
+
+    public void renameOpenLdapUser(String login, String newLogin) throws LdapException {
+        ensureOpenLdap();
+        var source = openLdapUserDn(login);
+        var target = openLdapUserDn(newLogin);
+        ldapService.executeAsCatalogUser(connection -> {
+            requireOpenLdapUser(connection.lookup(source, "objectClass"));
+            if (!login.equals(newLogin)) renameOpenLdapEntry(connection, source, target);
+            return null;
+        });
+    }
+
+    public void deleteOpenLdapUser(String login) throws LdapException {
+        ensureOpenLdap();
+        var dn = openLdapUserDn(login);
+        ldapService.executeAsCatalogUser(connection -> {
+            requireOpenLdapUser(connection.lookup(dn, "objectClass"));
+            deleteOpenLdapEntry(connection, dn);
+            return null;
+        });
+    }
+
+    private static void renameOpenLdapEntry(LdapConnection connection, Dn source, Dn target) throws LdapException {
+        var request = new ModifyDnRequestImpl();
+        request.setName(source);
+        request.setNewRdn(target.getRdn());
+        request.setDeleteOldRdn(true);
+        requireEntryChangeSuccess(connection.modifyDn(request).getLdapResult().getResultCode());
+    }
+
+    private static void deleteOpenLdapEntry(LdapConnection connection, Dn dn) throws LdapException {
+        var request = new DeleteRequestImpl();
+        request.setName(dn);
+        requireEntryChangeSuccess(connection.delete(request).getLdapResult().getResultCode());
+    }
+
+    private static void requireEntryChangeSuccess(ResultCodeEnum code) {
+        if (code == ResultCodeEnum.SUCCESS) return;
+        throw switch (code) {
+            case INSUFFICIENT_ACCESS_RIGHTS -> new ResponseStatusException(HttpStatus.FORBIDDEN, "LDAP denied the entry change");
+            case NO_SUCH_OBJECT -> new ResponseStatusException(HttpStatus.NOT_FOUND, "LDAP entry not found");
+            case ENTRY_ALREADY_EXISTS, NOT_ALLOWED_ON_NON_LEAF, UNWILLING_TO_PERFORM, OBJECT_CLASS_VIOLATION, CONSTRAINT_VIOLATION ->
+                    new ResponseStatusException(HttpStatus.CONFLICT, "The LDAP server rejected the entry change");
+            case NAMING_VIOLATION, INVALID_DN_SYNTAX -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid LDAP entry name");
+            default -> new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "LDAP could not complete the entry change");
+        };
+    }
+
+    public void updateOpenLdapGroupDescription(String group, String description) throws LdapException {
+        ensureOpenLdap();
+        validateOpenLdapGroupName(group);
+        updateOpenLdapDescription(openLdap.groupDn(group), description,
+                entry -> OpenLdapProfile.catalogMemberAttribute(entry) != null);
+    }
+
+    private void updateOpenLdapDescription(Dn dn, String description, java.util.function.Predicate<Entry> supported) {
+        if (description == null || description.length() > 1024 || description.chars().anyMatch(Character::isISOControl)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid description");
+        }
+        ldapService.executeAsCatalogUser(connection -> {
+            if (!supported.test(connection.lookup(dn, "objectClass"))) {
+                throw new ResponseStatusException(HttpStatus.NOT_FOUND, "LDAP entry not found");
+            }
+            var request = new ModifyRequestImpl();
+            request.setName(dn);
+            String[] values = description.isBlank() ? new String[0] : new String[]{description};
+            request.addModification(new DefaultModification(ModificationOperation.REPLACE_ATTRIBUTE, "description", values));
+            var code = connection.modify(request).getLdapResult().getResultCode();
+            if (code == ResultCodeEnum.SUCCESS) return null;
+            throw switch (code) {
+                case INSUFFICIENT_ACCESS_RIGHTS -> new ResponseStatusException(HttpStatus.FORBIDDEN, "LDAP denied the description change");
+                case NO_SUCH_OBJECT -> new ResponseStatusException(HttpStatus.NOT_FOUND, "LDAP entry not found");
+                case OBJECT_CLASS_VIOLATION, CONSTRAINT_VIOLATION ->
+                        new ResponseStatusException(HttpStatus.CONFLICT, "The LDAP schema rejected the description");
+                default -> new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "LDAP could not update the description");
+            };
+        });
     }
 
     private void addOpenLdapEntry(Entry entry) {

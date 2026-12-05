@@ -1,11 +1,19 @@
 package com.sysadminanywhere.directory.controller;
 
 import com.sysadminanywhere.common.directory.dto.DirectorySearchResult;
+import com.sysadminanywhere.common.directory.dto.OpenLdapCapabilities;
+import com.sysadminanywhere.common.directory.dto.OpenLdapDescriptionDto;
 import com.sysadminanywhere.common.directory.dto.OpenLdapGroupDto;
+import com.sysadminanywhere.common.directory.dto.OpenLdapMembershipDto;
+import com.sysadminanywhere.common.directory.dto.OpenLdapOuDto;
+import com.sysadminanywhere.common.directory.dto.OpenLdapPasswordChangeDto;
+import com.sysadminanywhere.common.directory.dto.OpenLdapPasswordPolicyDto;
 import com.sysadminanywhere.common.directory.dto.OpenLdapUserDto;
 import com.sysadminanywhere.directory.service.LdapCatalogService;
+import com.sysadminanywhere.directory.service.OpenLdapMembershipService;
 import org.apache.directory.api.ldap.model.exception.LdapException;
 import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -14,14 +22,19 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import jakarta.servlet.http.HttpServletRequest;
+
 import java.util.List;
 
 @RestController
 public class LdapCatalogController {
     private final LdapCatalogService directory;
 
-    public LdapCatalogController(LdapCatalogService directory) {
+    private final OpenLdapMembershipService membership;
+
+    public LdapCatalogController(LdapCatalogService directory, OpenLdapMembershipService membership) {
         this.directory = directory;
+        this.membership = membership;
     }
 
     @GetMapping({"/api/freeipa/users", "/api/openldap/users"})
@@ -39,9 +52,81 @@ public class LdapCatalogController {
         return directory.groupMembers(group);
     }
 
+    @GetMapping("/api/openldap/groups/effective-members")
+    public OpenLdapMembershipDto effectiveOpenLdapMembers(@RequestParam String group) throws LdapException {
+        return membership.effectiveMembers(group);
+    }
+
+    @GetMapping("/api/openldap/capabilities")
+    public OpenLdapCapabilities openLdapCapabilities(HttpServletRequest request) {
+        return directory.openLdapCapabilities(request.isUserInRole("ADMIN"));
+    }
+
     @GetMapping("/api/openldap/users/profile")
     public OpenLdapUserDto.Profile openLdapUserProfile() {
         return directory.openLdapUserProfile();
+    }
+
+    @GetMapping("/api/openldap/password-policies")
+    public OpenLdapPasswordPolicyDto.Listing openLdapPasswordPolicies() throws LdapException {
+        return directory.openLdapPasswordPolicies();
+    }
+
+    @PutMapping("/api/openldap/users/password-policy")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void assignOpenLdapPasswordPolicy(@RequestParam String login, @RequestBody OpenLdapPasswordPolicyDto.Assignment request)
+            throws LdapException {
+        directory.assignOpenLdapPasswordPolicy(login, request);
+    }
+
+    @PutMapping("/api/openldap/users/password/change")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void changeOpenLdapPassword(@RequestBody OpenLdapPasswordChangeDto.Change request) {
+        directory.changeOpenLdapPassword(request.currentPassword(), request.newPassword());
+    }
+
+    @PutMapping("/api/openldap/users/password/reset")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void resetOpenLdapPassword(@RequestParam String login, @RequestBody OpenLdapPasswordChangeDto.Reset request)
+            throws LdapException {
+        directory.resetOpenLdapPassword(login, request.newPassword());
+    }
+
+    @PutMapping("/api/openldap/users/account-lock")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void changeOpenLdapAccountLock(@RequestParam String login,
+                                         @RequestParam OpenLdapPasswordPolicyDto.AccountAction action) throws LdapException {
+        directory.changeOpenLdapAccountLock(login, action);
+    }
+
+    @GetMapping("/api/openldap/users/password-policy")
+    public OpenLdapPasswordPolicyDto openLdapUserPasswordPolicy(@RequestParam String login) throws LdapException {
+        return directory.openLdapUserPasswordPolicy(login);
+    }
+
+    @GetMapping("/api/openldap/users/attributes")
+    public OpenLdapUserDto.Details openLdapUserDetails(@RequestParam String login) throws LdapException {
+        return directory.openLdapUserDetails(login);
+    }
+
+    @PutMapping("/api/openldap/users/login")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void renameOpenLdapUser(@RequestParam String login, @RequestBody OpenLdapUserDto.Rename request)
+            throws LdapException {
+        directory.renameOpenLdapUser(login, request.login());
+    }
+
+    @DeleteMapping("/api/openldap/users")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void deleteOpenLdapUser(@RequestParam String login) throws LdapException {
+        directory.deleteOpenLdapUser(login);
+    }
+
+    @PutMapping("/api/openldap/users/attributes")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void updateOpenLdapUserAttributes(@RequestParam String login, @RequestBody OpenLdapUserDto.Attributes request)
+            throws LdapException {
+        directory.updateOpenLdapUserAttributes(login, request);
     }
 
     @PostMapping("/api/openldap/users")
@@ -50,10 +135,67 @@ public class LdapCatalogController {
         directory.createOpenLdapUser(request);
     }
 
+    @GetMapping("/api/openldap/organizational-units")
+    public OpenLdapOuDto.Listing openLdapOrganizationalUnits(@RequestParam(required = false) String parentDn)
+            throws LdapException {
+        return directory.openLdapOrganizationalUnits(parentDn);
+    }
+
+    @GetMapping("/api/openldap/organizational-units/scope")
+    public OpenLdapOuDto.Scope openLdapOuScope() {
+        return directory.openLdapOuScope();
+    }
+
+    @PostMapping("/api/openldap/organizational-units")
+    @ResponseStatus(HttpStatus.CREATED)
+    public void createOpenLdapOu(@RequestBody OpenLdapOuDto request) throws LdapException {
+        directory.createOpenLdapOu(request);
+    }
+
     @PostMapping("/api/openldap/groups")
     @ResponseStatus(HttpStatus.CREATED)
     public void createOpenLdapGroup(@RequestBody OpenLdapGroupDto request) throws LdapException {
         directory.createOpenLdapGroup(request);
+    }
+
+    @DeleteMapping("/api/openldap/organizational-units")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void deleteOpenLdapOu(@RequestParam String dn) throws LdapException {
+        directory.deleteOpenLdapOu(dn);
+    }
+
+    @PutMapping("/api/openldap/organizational-units/location")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void relocateOpenLdapOu(@RequestParam String dn, @RequestBody OpenLdapOuDto.Relocation request)
+            throws LdapException {
+        directory.relocateOpenLdapOu(dn, request);
+    }
+
+    @PutMapping("/api/openldap/organizational-units/description")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void updateOpenLdapOuDescription(@RequestParam String dn, @RequestBody OpenLdapDescriptionDto request)
+            throws LdapException {
+        directory.updateOpenLdapOuDescription(dn, request.description());
+    }
+
+    @PutMapping("/api/openldap/groups/name")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void renameOpenLdapGroup(@RequestParam String group, @RequestBody OpenLdapGroupDto.Rename request)
+            throws LdapException {
+        directory.renameOpenLdapGroup(group, request.name());
+    }
+
+    @DeleteMapping("/api/openldap/groups")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void deleteOpenLdapGroup(@RequestParam String group) throws LdapException {
+        directory.deleteOpenLdapGroup(group);
+    }
+
+    @PutMapping("/api/openldap/groups/description")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void updateOpenLdapGroupDescription(@RequestParam String group, @RequestBody OpenLdapDescriptionDto request)
+            throws LdapException {
+        directory.updateOpenLdapGroupDescription(group, request.description());
     }
 
     @PutMapping("/api/openldap/groups/members")

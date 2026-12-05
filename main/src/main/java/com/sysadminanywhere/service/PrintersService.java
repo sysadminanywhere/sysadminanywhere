@@ -6,6 +6,7 @@ import com.sysadminanywhere.client.directory.PrintersServiceClient;
 import com.sysadminanywhere.common.directory.dto.EntryDto;
 import com.sysadminanywhere.common.directory.dto.BulkDeleteDto;
 import com.sysadminanywhere.common.directory.dto.BulkOperationResult;
+import com.sysadminanywhere.common.directory.dto.PrinterMetadata;
 import com.sysadminanywhere.common.directory.model.PrinterEntry;
 import lombok.SneakyThrows;
 import org.springframework.data.domain.Page;
@@ -77,6 +78,10 @@ public class PrintersService {
 
     public PrinterEntry getByCN(String cn) {
         return printersServiceClient.getByCN(cn);
+    }
+
+    public void updateMetadata(String distinguishedName, PrinterMetadata metadata) {
+        printersServiceClient.updateMetadata(distinguishedName, metadata);
     }
 
     @SneakyThrows

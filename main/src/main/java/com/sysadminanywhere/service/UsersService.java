@@ -156,6 +156,10 @@ public class UsersService {
         return ldapService.getUsersContainer();
     }
 
+    public void unlock(UserEntry user) {
+        usersServiceClient.unlock(user.getDistinguishedName());
+    }
+
     public void resetPassword(UserEntry user, String password) {
         usersServiceClient.resetPassword(new ResetPasswordDto(user.getDistinguishedName(), password));
     }

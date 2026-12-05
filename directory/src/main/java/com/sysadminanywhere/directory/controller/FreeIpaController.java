@@ -5,6 +5,8 @@ import com.sysadminanywhere.directory.service.FreeIpaAdminService;
 import com.sysadminanywhere.common.directory.dto.FreeIpaPasswordPolicyDto;
 import com.sysadminanywhere.common.directory.dto.FreeIpaKerberosPolicyDto;
 import com.sysadminanywhere.common.directory.dto.FreeIpaHbacDto;
+import com.sysadminanywhere.common.directory.dto.FreeIpaGroupSettings;
+import java.util.List;
 import java.util.Map;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.http.HttpStatus;
@@ -26,6 +28,18 @@ public class FreeIpaController {
 
     public FreeIpaController(FreeIpaAdminService admin) {
         this.admin = admin;
+    }
+
+    @GetMapping("/users/details")
+    @PreAuthorize("hasRole('READER')")
+    public Map<String, List<String>> userDetails(Authentication actor, @RequestParam String name) {
+        return admin.userDetails(actor, name);
+    }
+
+    @GetMapping("/groups/details")
+    @PreAuthorize("hasRole('READER')")
+    public Map<String, List<String>> groupDetails(Authentication actor, @RequestParam String name) {
+        return admin.groupDetails(actor, name);
     }
 
     @PostMapping("/sudo/rules")
@@ -263,6 +277,14 @@ public class FreeIpaController {
         admin.createUser(actor, name, user.firstName(), user.lastName());
     }
 
+    @PutMapping("/users/attributes")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @PreAuthorize("hasRole('ADMIN')")
+    public void updateUserAttributes(Authentication actor, @RequestParam String name,
+                                     @RequestBody Map<String, String> attributes) {
+        admin.updateUserAttributes(actor, name, attributes);
+    }
+
     @PutMapping("/users/email")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @PreAuthorize("hasRole('ADMIN')")
@@ -277,6 +299,20 @@ public class FreeIpaController {
         admin.resetPassword(actor, name, request.password());
     }
 
+    @PutMapping("/users/preserve")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @PreAuthorize("hasRole('ADMIN')")
+    public void preserveUser(Authentication actor, @RequestParam String name) {
+        admin.preserveUser(actor, name);
+    }
+
+    @PutMapping("/users/restore")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @PreAuthorize("hasRole('ADMIN')")
+    public void restoreUser(Authentication actor, @RequestParam String name) {
+        admin.restoreUser(actor, name);
+    }
+
     @DeleteMapping("/users")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @PreAuthorize("hasRole('ADMIN')")
@@ -287,15 +323,23 @@ public class FreeIpaController {
     @PostMapping("/groups")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @PreAuthorize("hasRole('ADMIN')")
-    public void createGroup(Authentication actor, @RequestParam String name, @RequestBody Group request) {
-        admin.saveGroup(actor, name, request.description(), true);
+    public void createGroup(Authentication actor, @RequestParam String name, @RequestBody FreeIpaGroupSettings request) {
+        admin.saveGroup(actor, name, request, true);
+    }
+
+    @PutMapping("/groups/member-managers")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @PreAuthorize("hasRole('ADMIN')")
+    public void changeMemberManager(Authentication actor, @RequestParam String name, @RequestParam String manager,
+                                    @RequestParam boolean managerGroup, @RequestParam boolean add) {
+        admin.changeMemberManager(actor, name, manager, managerGroup, add);
     }
 
     @PutMapping("/groups")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @PreAuthorize("hasRole('ADMIN')")
-    public void updateGroup(Authentication actor, @RequestParam String name, @RequestBody Group request) {
-        admin.saveGroup(actor, name, request.description(), false);
+    public void updateGroup(Authentication actor, @RequestParam String name, @RequestBody FreeIpaGroupSettings request) {
+        admin.saveGroup(actor, name, request, false);
     }
 
     @DeleteMapping("/groups")
@@ -309,7 +353,6 @@ public class FreeIpaController {
                           @com.fasterxml.jackson.annotation.JsonProperty(required = true) String lastName) {}
     public record Email(@com.fasterxml.jackson.annotation.JsonProperty(required = true) String email) {}
     public record Password(@com.fasterxml.jackson.annotation.JsonProperty(required = true) String password) {}
-    public record Group(@com.fasterxml.jackson.annotation.JsonProperty(required = true) String description) {}
 
     @PutMapping("/users/status")
     @ResponseStatus(HttpStatus.NO_CONTENT)

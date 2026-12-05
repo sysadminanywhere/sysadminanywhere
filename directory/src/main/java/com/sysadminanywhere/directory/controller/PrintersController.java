@@ -4,10 +4,13 @@ import com.sysadminanywhere.common.PageResponse;
 import com.sysadminanywhere.common.directory.model.PrinterEntry;
 import com.sysadminanywhere.common.directory.dto.BulkDeleteDto;
 import com.sysadminanywhere.common.directory.dto.BulkOperationResult;
+import com.sysadminanywhere.common.directory.dto.PrinterMetadata;
 import com.sysadminanywhere.directory.service.PrintersService;
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.directory.api.ldap.model.exception.LdapException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
@@ -108,6 +111,14 @@ public class PrintersController {
             log.error("Error retrieving printer by CN: {}", cn, e);
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).build();
         }
+    }
+
+    @PostMapping("/metadata")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<Void> updateMetadata(@RequestParam @NotBlank String distinguishedName,
+                                               @Valid @RequestBody PrinterMetadata metadata) throws LdapException {
+        printersService.updateMetadata(distinguishedName, metadata);
+        return ResponseEntity.noContent().build();
     }
 
     /**

@@ -1,10 +1,12 @@
 package com.sysadminanywhere.directory.service;
 
 import com.sysadminanywhere.common.directory.dto.GroupPolicySysvolDto.Status;
+import com.sysadminanywhere.common.directory.dto.GroupPolicySecuritySettingsDto;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.UUID;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -23,6 +25,17 @@ class GroupPolicySysvolServiceTest {
         Files.writeString(policy.resolve("GPT.INI"), "[General]\r\nVersion = 17\r\n", StandardCharsets.UTF_16);
         assertEquals(Status.MISMATCH, service.inspect(id, 16L).status());
         assertEquals(Status.MATCH, service.inspect(id, 17L).status());
+        assertEquals(GroupPolicySecuritySettingsDto.Status.MISSING, service.inspect(id, 17L).securitySettings().status());
+        var template = Files.createDirectories(policy.resolve("Machine/Microsoft/Windows NT/SecEdit")).resolve("GptTmpl.inf");
+        Files.write(template, templateBytes("[System Access]\r\nMinimumPasswordLength=14\r\n"
+                + "[Kerberos Policy]\r\nMaxTicketAge=10\r\n[Registry Values]\r\nIgnored=secret\r\n"
+                + "[Event Audit]\r\nAuditLogonEvents=3\r\n"));
+        var result = service.inspect(id, 17L).securitySettings();
+        assertEquals(GroupPolicySecuritySettingsDto.Status.AVAILABLE, result.status());
+        assertEquals(List.of(
+                new GroupPolicySecuritySettingsDto.Setting("System Access", "MinimumPasswordLength", 14),
+                new GroupPolicySecuritySettingsDto.Setting("Kerberos Policy", "MaxTicketAge", 10),
+                new GroupPolicySecuritySettingsDto.Setting("Event Audit", "AuditLogonEvents", 3)), result.settings());
     }
 
     @Test
@@ -31,5 +44,20 @@ class GroupPolicySysvolServiceTest {
                 "[General]\nVersion=1\nVersion=2\n".getBytes(StandardCharsets.UTF_8)));
         assertNull(GroupPolicySysvolService.readVersion(
                 "[General]\nVersion=4294967296\n".getBytes(StandardCharsets.UTF_8)));
+    }
+
+    @Test
+    void refusesInvalidOrAmbiguousSecuritySettings() {
+        var invalid = GroupPolicySecuritySettingsDto.Status.INVALID;
+        assertEquals(invalid, GroupPolicySysvolService.readSecuritySettings(
+                templateBytes("[System Access]\nLockoutBadCount=9\nlockoutbadcount=10\n")).status());
+        assertEquals(invalid, GroupPolicySysvolService.readSecuritySettings(
+                templateBytes("[System Access]\nLockoutBadCount=2147483648\n")).status());
+        assertEquals(invalid, GroupPolicySysvolService.readSecuritySettings(new byte[256 * 1024 + 1]).status());
+        assertEquals(invalid, GroupPolicySysvolService.readSecuritySettings(new byte[]{(byte) 0xff, (byte) 0xfe, 0x01}).status());
+    }
+
+    private static byte[] templateBytes(String body) {
+        return ("\uFEFF" + body).getBytes(StandardCharsets.UTF_16LE);
     }
 }

@@ -4,6 +4,7 @@ import com.sysadminanywhere.common.directory.model.UserEntry;
 import com.sysadminanywhere.control.MemberOf;
 import com.sysadminanywhere.control.MenuControl;
 import com.sysadminanywhere.domain.MenuHelper;
+import com.sysadminanywhere.security.UiAuthorization;
 import com.sysadminanywhere.service.LocaleService;
 import com.sysadminanywhere.service.UsersService;
 import com.vaadin.flow.router.*;
@@ -346,6 +347,19 @@ public class UserDetailsView extends Div implements BeforeEnterObserver, MenuCon
         MenuHelper.createIconItem(menuBar, "/icons/password.svg", getMessage("user_details_view.reset_password_menu"), event -> {
             resetPasswordForm().open();
         });
+        if (UiAuthorization.isAdmin()) {
+            MenuHelper.createIconItem(menuBar, "/icons/password.svg",
+                    getMessage("user_details_view.unlock"), event -> {
+                        try {
+                            usersService.unlock(user);
+                            Notification.show(getMessage("user_details_view.unlocked"))
+                                    .addThemeVariants(NotificationVariant.LUMO_SUCCESS);
+                        } catch (Exception exception) {
+                            Notification.show(getMessage("user_details_view.unlock_failed"))
+                                    .addThemeVariants(NotificationVariant.LUMO_ERROR);
+                        }
+                    });
+        }
         MenuHelper.createIconItem(menuBar, "/icons/trash.svg", getMessage("user_details_view.delete"), event -> {
             deleteDialog().open();
         });

@@ -9,6 +9,7 @@ import lombok.SneakyThrows;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.directory.api.ldap.model.entry.DefaultEntry;
 import org.apache.directory.api.ldap.model.entry.Entry;
+import org.apache.directory.api.ldap.model.exception.LdapException;
 import org.apache.directory.api.ldap.model.name.Dn;
 import org.springdoc.core.annotations.ParameterObject;
 import org.springframework.data.domain.Page;
@@ -275,6 +276,10 @@ public class UsersService {
      */
     public String getDefaultContainer() {
         return ldapService.getUsersContainer();
+    }
+
+    public void unlock(String distinguishedName) throws LdapException {
+        ldapService.unlockUser(distinguishedName);
     }
 
     /**

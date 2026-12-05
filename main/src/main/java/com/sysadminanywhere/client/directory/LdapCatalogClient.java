@@ -1,8 +1,15 @@
 package com.sysadminanywhere.client.directory;
 
+import com.sysadminanywhere.common.directory.dto.FreeIpaGroupSettings;
 import com.sysadminanywhere.common.directory.dto.FreeIpaSudoDto;
 import com.sysadminanywhere.common.directory.dto.DirectorySearchResult;
+import com.sysadminanywhere.common.directory.dto.OpenLdapDescriptionDto;
 import com.sysadminanywhere.common.directory.dto.OpenLdapGroupDto;
+import com.sysadminanywhere.common.directory.dto.OpenLdapMembershipDto;
+import com.sysadminanywhere.common.directory.dto.OpenLdapOuDto;
+import com.sysadminanywhere.common.directory.dto.OpenLdapCapabilities;
+import com.sysadminanywhere.common.directory.dto.OpenLdapPasswordChangeDto;
+import com.sysadminanywhere.common.directory.dto.OpenLdapPasswordPolicyDto;
 import com.sysadminanywhere.common.directory.dto.OpenLdapUserDto;
 import com.sysadminanywhere.common.directory.dto.OpenLdapSchemaDto;
 import com.sysadminanywhere.common.directory.dto.FreeIpaPasswordPolicyDto;
@@ -24,14 +31,77 @@ public interface LdapCatalogClient {
     @GetExchange("/api/openldap/schema")
     OpenLdapSchemaDto openLdapSchema();
 
+    @GetExchange("/api/openldap/groups/effective-members")
+    OpenLdapMembershipDto effectiveOpenLdapMembers(@RequestParam String group);
+
     @GetExchange("/api/openldap/users/profile")
     OpenLdapUserDto.Profile openLdapUserProfile();
+
+    @GetExchange("/api/openldap/password-policies")
+    OpenLdapPasswordPolicyDto.Listing openLdapPasswordPolicies();
+
+    @PutExchange("/api/openldap/users/password-policy")
+    void assignOpenLdapPasswordPolicy(@RequestParam String login, @RequestBody OpenLdapPasswordPolicyDto.Assignment change);
+
+    @PutExchange("/api/openldap/users/password/change")
+    void changeOpenLdapPassword(@RequestBody OpenLdapPasswordChangeDto.Change request);
+
+    @PutExchange("/api/openldap/users/password/reset")
+    void resetOpenLdapPassword(@RequestParam String login, @RequestBody OpenLdapPasswordChangeDto.Reset request);
+
+    @PutExchange("/api/openldap/users/account-lock")
+    void changeOpenLdapAccountLock(@RequestParam String login, @RequestParam OpenLdapPasswordPolicyDto.AccountAction action);
+
+    @GetExchange("/api/openldap/users/password-policy")
+    OpenLdapPasswordPolicyDto openLdapUserPasswordPolicy(@RequestParam String login);
+
+    @GetExchange("/api/openldap/users/attributes")
+    OpenLdapUserDto.Details openLdapUserDetails(@RequestParam String login);
+
+    @PutExchange("/api/openldap/users/login")
+    void renameOpenLdapUser(@RequestParam String login, @RequestBody OpenLdapUserDto.Rename request);
+
+    @DeleteExchange("/api/openldap/users")
+    void deleteOpenLdapUser(@RequestParam String login);
+
+    @PutExchange("/api/openldap/users/attributes")
+    void updateOpenLdapUserAttributes(@RequestParam String login, @RequestBody OpenLdapUserDto.Attributes attributes);
 
     @PostExchange("/api/openldap/users")
     void createOpenLdapUser(@RequestBody OpenLdapUserDto user);
 
+    @GetExchange("/api/openldap/organizational-units")
+    OpenLdapOuDto.Listing openLdapOrganizationalUnits(@RequestParam String parentDn);
+
+    @GetExchange("/api/openldap/organizational-units/scope")
+    OpenLdapOuDto.Scope openLdapOuScope();
+
+    @GetExchange("/api/openldap/capabilities")
+    OpenLdapCapabilities openLdapCapabilities();
+
+    @PostExchange("/api/openldap/organizational-units")
+    void createOpenLdapOu(@RequestBody OpenLdapOuDto unit);
+
     @PostExchange("/api/openldap/groups")
     void createOpenLdapGroup(@RequestBody OpenLdapGroupDto group);
+
+    @DeleteExchange("/api/openldap/organizational-units")
+    void deleteOpenLdapOu(@RequestParam String dn);
+
+    @PutExchange("/api/openldap/organizational-units/location")
+    void relocateOpenLdapOu(@RequestParam String dn, @RequestBody OpenLdapOuDto.Relocation location);
+
+    @PutExchange("/api/openldap/organizational-units/description")
+    void updateOpenLdapOuDescription(@RequestParam String dn, @RequestBody OpenLdapDescriptionDto request);
+
+    @PutExchange("/api/openldap/groups/name")
+    void renameOpenLdapGroup(@RequestParam String group, @RequestBody OpenLdapGroupDto.Rename request);
+
+    @DeleteExchange("/api/openldap/groups")
+    void deleteOpenLdapGroup(@RequestParam String group);
+
+    @PutExchange("/api/openldap/groups/description")
+    void updateOpenLdapGroupDescription(@RequestParam String group, @RequestBody OpenLdapDescriptionDto request);
 
     @PutExchange("/api/openldap/groups/members")
     void changeOpenLdapGroupMember(@RequestParam String group, @RequestParam boolean add,
@@ -151,11 +221,30 @@ public interface LdapCatalogClient {
     @PostExchange("/api/freeipa/{collection}")
     void create(@PathVariable String collection, @RequestParam String name, @RequestBody Map<String, String> fields);
 
+    @GetExchange("/api/freeipa/users/details")
+    Map<String, List<String>> freeIpaUserDetails(@RequestParam String name);
+
+    @GetExchange("/api/freeipa/groups/details")
+    Map<String, List<String>> freeIpaGroupDetails(@RequestParam String name);
+
+    @PostExchange("/api/freeipa/groups")
+    void createFreeIpaGroup(@RequestParam String name, @RequestBody FreeIpaGroupSettings settings);
+
+    @PutExchange("/api/freeipa/groups/member-managers")
+    void changeFreeIpaMemberManager(@RequestParam String name, @RequestParam String manager,
+                                    @RequestParam boolean managerGroup, @RequestParam boolean add);
+
     @PutExchange("/api/freeipa/groups")
-    void updateGroup(@RequestParam String name, @RequestBody Map<String, String> fields);
+    void updateGroup(@RequestParam String name, @RequestBody FreeIpaGroupSettings settings);
 
     @PutExchange("/api/freeipa/users/{field}")
     void updateUser(@PathVariable String field, @RequestParam String name, @RequestBody Map<String, String> fields);
+
+    @PutExchange("/api/freeipa/users/preserve")
+    void preserveFreeIpaUser(@RequestParam String name);
+
+    @PutExchange("/api/freeipa/users/restore")
+    void restoreFreeIpaUser(@RequestParam String name);
 
     @DeleteExchange("/api/freeipa/{collection}")
     void delete(@PathVariable String collection, @RequestParam String name);

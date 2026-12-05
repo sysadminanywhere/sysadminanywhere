@@ -9,7 +9,7 @@ Listing policies, managing links and inheritance, renaming policies, and changin
 
 Directory can compare the AD `versionNumber` with the `Version` in the matching GPO template's `GPT.INI`. Mount the `Policies` directory from the AD domain's SYSVOL share into the Directory container and set `DIRECTORY_GPO_SYSVOL_POLICIES_PATH` to its path inside the container. Use the same domain controller for LDAP and SYSVOL to avoid comparing replicas at different stages of replication.
 
-Grant the mount identity read access to the relevant policy folders. Prefer a read-only mount and keep the mount credentials in the host or cluster secret store. Directory reads only the `GPT.INI` for a policy that the operator can read through LDAP.
+Grant the mount identity read access to the relevant policy folders. Prefer a read-only mount and keep the mount credentials in the host or cluster secret store. Directory reads `GPT.INI` and the computer security template `Machine/Microsoft/Windows NT/SecEdit/GptTmpl.inf` for a policy that the operator can read through LDAP.
 
 For Docker Compose, mount SYSVOL on the Docker host and supply an override alongside the normal Compose file.
 
@@ -25,6 +25,8 @@ services:
 For Kubernetes, use the cluster's SMB storage integration and mount the domain's `Policies` directory through a read-only volume in the Directory pod. Set the same environment variable to the container mount path. Both deployments use the existing Linux image.
 
 In the AD Group Policies screen, select a policy and use **Check SYSVOL**. The result distinguishes an unconfigured mount, missing template, unreadable or invalid data, matching versions, and a mismatch.
+
+The same dialog shows supported values configured in the selected GPO. It reads numeric password and lockout settings, Kerberos settings, and legacy event audit settings. These are stored template values. Effective settings depend on policy applicability and precedence. [Microsoft security template syntax](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gpsb/fa15485d-ae9f-456e-a08f-81f2e5725a7e)
 
 ## Windows Server 2022 and Active Directory setup
 

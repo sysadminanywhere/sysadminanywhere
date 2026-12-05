@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sysadminanywhere.common.directory.DirectoryProvider;
 import com.sysadminanywhere.common.directory.dto.FreeIpaSudoDto.Category;
 import com.sysadminanywhere.common.directory.dto.FreeIpaSudoDto.Member;
+import com.sysadminanywhere.common.directory.dto.FreeIpaGroupSettings;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -19,6 +20,65 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
 
 class FreeIpaAdminServiceTest {
+    @Test
+    void validatesPosixSettingsAndAcceptsDescriptionOnlyPayload() throws Exception {
+        var mapper = new ObjectMapper();
+        var legacy = mapper.readValue("""
+                {"description": "Existing client"}
+                """, FreeIpaGroupSettings.class);
+        assertEquals(new FreeIpaGroupSettings("Existing client", null, null), legacy);
+
+        var profile = new FreeIpaProfile(DirectoryProvider.FREEIPA, "dc=example,dc=test", true, true);
+        var ldap = mock(LdapService.class);
+        var service = new FreeIpaAdminService(profile, ldap, mapper, "", "ipa.example.test");
+        var actor = new UsernamePasswordAuthenticationToken("operator", null);
+
+        for (var settings : List.of(new FreeIpaGroupSettings("", false, 50L),
+                new FreeIpaGroupSettings("", true, 0L), new FreeIpaGroupSettings("", true, 4294967295L))) {
+            var failure = assertThrows(ResponseStatusException.class,
+                    () -> service.saveGroup(actor, "group", settings, true));
+            assertEquals(HttpStatus.BAD_REQUEST, failure.getStatusCode());
+        }
+        var demotion = assertThrows(ResponseStatusException.class,
+                () -> service.saveGroup(actor, "group", new FreeIpaGroupSettings("", false, null), false));
+        assertEquals(HttpStatus.BAD_REQUEST, demotion.getStatusCode());
+        verifyNoInteractions(ldap);
+    }
+
+    @Test
+    void rejectsUnsupportedProfileOptionsBeforeContactingFreeIpa() throws Exception {
+        var profile = new FreeIpaProfile(DirectoryProvider.FREEIPA, "dc=example,dc=test", true, true);
+        var ldap = mock(LdapService.class);
+        var service = new FreeIpaAdminService(profile, ldap, new ObjectMapper(), "", "ipa.example.test");
+        var actor = new UsernamePasswordAuthenticationToken("operator", null);
+
+        for (var changes : List.of(Map.of("setattr", "uidNumber=0"), Map.of("sn", " "))) {
+            var failure = assertThrows(ResponseStatusException.class,
+                    () -> service.updateUserAttributes(actor, "reader", changes));
+            assertEquals(HttpStatus.BAD_REQUEST, failure.getStatusCode());
+        }
+        verifyNoInteractions(ldap);
+    }
+
+    @Test
+    void includesOnlyVisibleCardAttributesAndPreservesMultipleValues() throws Exception {
+        var result = new ObjectMapper().readTree("""
+                {
+                    "uid": "reader",
+                    "mail": ["first@example.test", "second@example.test"],
+                    "userpassword": ["sensitive"],
+                    "memberindirect_group": ["nested"]
+                }
+                """);
+
+        assertEquals(Map.of(
+                "uid", List.of("reader"),
+                "mail", List.of("first@example.test", "second@example.test"),
+                "memberindirect_group", List.of("nested")),
+                FreeIpaAdminService.decodeEntryDetails(result,
+                        List.of("uid", "mail", "memberindirect_group", "manager")));
+    }
+
     @Test
     void keepsExternalSudoSubjectsDistinctFromDirectoryMembersAndHostNetworks() throws Exception {
         var result = new ObjectMapper().readTree("""

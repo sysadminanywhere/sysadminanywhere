@@ -3,6 +3,7 @@ package com.sysadminanywhere.directory.service;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.directory.api.ldap.model.message.BindRequest;
 import org.apache.directory.api.ldap.model.message.BindRequestImpl;
+import org.apache.directory.api.ldap.model.message.ResultCodeEnum;
 import org.apache.directory.ldap.client.api.*;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -15,6 +16,7 @@ import java.security.cert.CertificateException;
 import java.security.cert.X509Certificate;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
 
 @Service
 @Slf4j
@@ -36,6 +38,7 @@ public class UserConnectionManager {
     private long poolTtlMs;
 
     private final Map<String, UserConnectionHolder> connections = new ConcurrentHashMap<>();
+    private final ConcurrentLinkedQueue<UserConnectionHolder> retiredConnections = new ConcurrentLinkedQueue<>();
 
     private static class UserConnectionHolder {
         final LdapConnection connection;
@@ -67,14 +70,19 @@ public class UserConnectionManager {
         String connectionKey = safeService + "|" + username;
 
         UserConnectionHolder holder = connections.computeIfAbsent(connectionKey, key -> {
+            LdapConnection ldapConnection = new LdapNetworkConnection(createSpecificConfig());
             try {
-                LdapConnection ldapConnection = new LdapNetworkConnection(createSpecificConfig());
                 ldapConnection.connect();
-                ldapConnection.bind(createBindRequest(username, password));
+                var response = ldapConnection.bind(createBindRequest(username, password));
+                if (response.getLdapResult().getResultCode() != ResultCodeEnum.SUCCESS
+                        || !ldapConnection.isAuthenticated()) {
+                    throw new IllegalStateException("LDAP bind was rejected");
+                }
                 log.info("Created new LDAP connection for service: {}, user: {}", safeService, username);
 
                 return new UserConnectionHolder(ldapConnection);
             } catch (Exception e) {
+                closeQuietly(ldapConnection);
                 log.error("Failed to create LDAP connection for service {}, user {}: {}", safeService, username, e.getMessage());
                 throw new RuntimeException("Could not create connection for service/user: " + connectionKey, e);
             }
@@ -84,6 +92,15 @@ public class UserConnectionManager {
         log.debug("Using LDAP connection for service: {}, user: {}", safeService, username);
 
         return holder.connection;
+    }
+
+    void retireConnection(String service, String username) {
+        var holder = connections.remove(normalizeService(service) + "|" + username);
+        if (holder != null) {
+            // Let requests that already acquired this connection finish before closing it.
+            holder.touch();
+            retiredConnections.add(holder);
+        }
     }
 
     /**
@@ -153,6 +170,11 @@ public class UserConnectionManager {
                 }
             }
         }
+        for (var holder : retiredConnections) {
+            if (now - holder.lastUsed > poolTtlMs && retiredConnections.remove(holder)) {
+                closeQuietly(holder.connection);
+            }
+        }
 
         if (closedConnections > 0) {
             log.debug("Cleanup completed. Closed {} idle connections", closedConnections);
@@ -177,6 +199,14 @@ public class UserConnectionManager {
             }
         }
         connection.close();
+    }
+
+    private void closeQuietly(LdapConnection connection) {
+        try {
+            closeConnection(connection);
+        } catch (Exception exception) {
+            log.warn("Error closing LDAP connection: {}", exception.getMessage());
+        }
     }
 
     /** Trust manager used for the legacy LDAPS mode. */

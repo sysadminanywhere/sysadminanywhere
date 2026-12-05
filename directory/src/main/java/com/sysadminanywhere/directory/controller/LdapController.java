@@ -1,5 +1,9 @@
 package com.sysadminanywhere.directory.controller;
 
+import com.sysadminanywhere.common.directory.dto.AdOrganizationalUnitRequest;
+import com.sysadminanywhere.common.directory.dto.AdOrganizationalUnitDescription;
+import org.apache.directory.api.ldap.model.exception.LdapException;
+
 import com.sysadminanywhere.common.PageResponse;
 import com.sysadminanywhere.common.directory.dto.*;
 import com.sysadminanywhere.directory.service.LdapService;
@@ -78,6 +82,14 @@ public class LdapController {
     }
 
     public record PolicyLinkRevision(String revision) {}
+
+    @GetMapping("/group-policies/inheritance/report")
+    @PreAuthorize("hasRole('ADMIN')")
+    public GroupPolicyInheritanceReport getGroupPolicyInheritanceReport(@RequestParam @NotBlank String targetDn,
+            @RequestParam(required = false) String siteDn)
+            throws LdapException {
+        return ldapService.getGroupPolicyInheritanceReport(targetDn, siteDn);
+    }
 
     @GetMapping("/group-policies/inheritance")
     @PreAuthorize("hasRole('ADMIN')")
@@ -214,6 +226,37 @@ public class LdapController {
     /**
      * Получение корневого DSE записи
      */
+    @PostMapping("/organizational-units")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<String> createOrganizationalUnit(
+            @Valid @RequestBody AdOrganizationalUnitRequest request)
+            throws LdapException {
+        String dn = ldapService.createOrganizationalUnit(request.parentDn(), request.name(), request.description());
+        return ResponseEntity.status(HttpStatus.CREATED).body(dn);
+    }
+
+    @PutMapping("/organizational-units/description")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<Void> updateOrganizationalUnitDescription(@RequestParam @NotBlank String distinguishedName,
+            @Valid @RequestBody AdOrganizationalUnitDescription request) throws LdapException {
+        ldapService.updateOrganizationalUnitDescription(distinguishedName, request.description());
+        return ResponseEntity.noContent().build();
+    }
+
+    @PutMapping("/organizational-units/location")
+    @PreAuthorize("hasRole('ADMIN')")
+    public String relocateOrganizationalUnit(@RequestParam @NotBlank String distinguishedName,
+            @Valid @RequestBody AdOrganizationalUnitLocation request) throws LdapException {
+        return ldapService.relocateOrganizationalUnit(distinguishedName, request.parentDn(), request.name());
+    }
+
+    @DeleteMapping("/organizational-units")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<Void> deleteEmptyOrganizationalUnit(@RequestParam @NotBlank String distinguishedName) {
+        ldapService.deleteEmptyOrganizationalUnit(distinguishedName);
+        return ResponseEntity.noContent().build();
+    }
+
     @GetMapping("/rootdse")
     @PreAuthorize("hasRole('ADMIN') or @apiTokenAuthorization.isAllowed()")
     public ResponseEntity<EntryDto> getRootDse() {

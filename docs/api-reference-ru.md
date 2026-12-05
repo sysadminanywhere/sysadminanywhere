@@ -52,18 +52,42 @@ Authorization: Bearer <token>
 | --- | --- |
 | `GET /users`, `GET /groups` | Необязательный `query`. Возвращает `entries` и `limitReached`. |
 | `GET /groups/members` | `group`. Возвращает DN прямых участников или имена пользователей POSIX. |
+| `GET /organizational-units` (OpenLDAP) | Необязательный `parentDn` внутри настроенной ветки. Возвращает дочерние OU и `limitReached` если результат усечён до 100 записей. |
+| `GET /organizational-units/scope` (OpenLDAP) | Возвращает `baseDn` или 404, если `OPENLDAP_OU_BASE_DN` не задан. |
+| `GET /capabilities` (OpenLDAP) | Возвращает базу OU и доступность управления OU и парольными политиками по роли приложения и конфигурации. Для каждой операции действуют LDAP ACL. |
+| `POST /organizational-units` (OpenLDAP) | Тело JSON: `name`, необязательные `parentDn` и `description`. По умолчанию используется настроенная база OU. Родительская запись должна находиться в этой ветке. Требуются `ROLE_ADMIN` и право добавления в LDAP. |
+| `PUT /groups/name` (OpenLDAP) | `group` (параметр запроса), новое `name` (тело JSON). Переименовывает группу в настроенной базе. Группы, назначенные ролям приложения, защищены. |
+| `DELETE /groups` (OpenLDAP) | `group` (параметр запроса). Удаляет группу. Группы, назначенные ролям приложения, защищены. |
+| `PUT /users/login` (OpenLDAP) | Текущий `login` (параметр запроса), новый `login` (тело JSON). Переименовывает RDN входа в настроенной базе пользователей. |
+| `DELETE /users` (OpenLDAP) | `login` (параметр запроса). Удаляет пользователя. Переименование и удаление требуют `ROLE_ADMIN` и соответствующих LDAP-прав. DN-ссылки обрабатывает сервер по своей конфигурации. Назначения POSIX `memberUid` обновляются отдельно. |
+| `PUT /groups/description` (OpenLDAP) | `group` (параметр запроса), `description` (тело JSON). Пустая строка очищает описание. Требуются `ROLE_ADMIN` и право записи в LDAP. |
+| `DELETE /organizational-units` (OpenLDAP) | `dn` (параметр запроса). Удаляет пустую OU внутри заданной ветки. Требуются `ROLE_ADMIN` и право удаления в LDAP. Непустая OU возвращает 409. |
+| `PUT /organizational-units/location` (OpenLDAP) | `dn` (параметр запроса). В теле JSON передайте `name` и при необходимости `parentDn` (по умолчанию текущий родитель). Переименовывает или перемещает OU внутри заданной ветки. Требуются `ROLE_ADMIN` и разрешение LDAP Modify DN. |
+| `PUT /organizational-units/description` (OpenLDAP) | `dn` подразделения внутри заданной ветки (параметр запроса), `description` (тело JSON). Пустая строка очищает описание. Требуются `ROLE_ADMIN` и право записи в LDAP. |
+| `GET /password-policies` (OpenLDAP) | Возвращает видимые записи `pwdPolicy` непосредственно под `OPENLDAP_POLICY_BASE_DN` и признак усечения `limitReached`. |
+| `PUT /users/password-policy` (OpenLDAP) | `login` (параметр запроса). Передайте `{"policyDn":"<DN>"}` для назначения видимой политики из настроенной базы или `{"clear":true}` для снятия назначения. Требуются `ROLE_ADMIN` и право записи `pwdPolicySubentry` в LDAP. |
+| `PUT /users/account-lock` (OpenLDAP) | `login` и `action` (`LOCK` или `UNLOCK`) в запросе. Требуются `ROLE_ADMIN`, настроенная база политик, активный `ppolicy` и право записи `pwdAccountLockedTime` в LDAP. |
+| `PUT /users/password/change` (OpenLDAP) | Вошедший пользователь меняет свой пароль. Тело JSON: `currentPassword`, `newPassword`. После успеха войдите заново. |
+| `PUT /users/password/reset` (OpenLDAP) | `login` (параметр запроса), `newPassword` (тело JSON). Требуются `ROLE_ADMIN` и право сброса пароля в LDAP. Обе парольные операции используют LDAP Password Modify через проверяемый LDAPS. |
+| `GET /users/password-policy` (OpenLDAP) | `login` (параметр запроса). Читает видимый `pwdPolicySubentry` пользователя и разрешённые параметры, а также видимое значение `accountLockedTime`. Возвращает `VISIBLE`, `UNAVAILABLE` для недоступной политики или `NO_VISIBLE_ASSIGNMENT`. Сервер может применять политику по умолчанию или правила выбора. |
+| `GET /users/attributes` (OpenLDAP) | `login` (параметр запроса). Возвращает профиль и доступные для чтения имя, фамилию или домашний каталог. |
+| `PUT /users/attributes` (OpenLDAP) | `login` (параметр запроса). В теле JSON передайте `commonName` при входе по uid и `surname` для inetOrgPerson либо абсолютный `homeDirectory` для posixAccount. При входе по cn опустите `commonName`. Требуются `ROLE_ADMIN` и право записи LDAP. Недоступные или многозначные атрибуты возвращают 409. |
 | `GET /users/profile` (OpenLDAP) | Возвращает настроенные `loginAttribute` и класс пользователей `objectClass`. |
 | `POST /users` (OpenLDAP) | Тело JSON: `login`, `commonName` и `surname` для `inetOrgPerson` либо `uidNumber`, `gidNumber` и абсолютный `homeDirectory` для `posixAccount`. Требуются `ROLE_ADMIN` и право добавления в LDAP. Запись создаётся без пароля. |
 | `POST /groups` (OpenLDAP) | Тело JSON: `name`, `type` (`NAMES`, `UNIQUE_NAMES`, `POSIX`), `gidNumber` для POSIX, `initialMember` (обязательный DN для DN-групп или необязательный UID для POSIX). Требуются `ROLE_ADMIN` и право добавления в LDAP. |
+| `GET /groups/effective-members` (OpenLDAP) | `group` (параметр запроса). Раскрывает доступные вложенные группы в настроенных базах и возвращает `members` с полями `value` и `type` (`DN` или `UID`). Имена POSIX возвращаются в исходном виде. `partial` отмечает неразрешимые видимые ссылки или лимит обхода (100 LDAP-запросов, 1 000 назначений). Видимость назначений определяет LDAP ACL. |
 | `PUT /groups/members` (OpenLDAP) | `group`, `add` (параметры запроса), `member` (тело JSON). Требуются `ROLE_ADMIN` и право записи в LDAP. Повтор возвращает 204. При удалении последнего обязательного DN возвращается 409. |
 | `GET /schema` (OpenLDAP) | Возвращает DN схемы базы групп и доступные оператору определения `objectClasses` и `attributeTypes`. Если определения недоступны, возвращает 404. |
 | `POST /users` (FreeIPA) | `name` (параметр запроса), `firstName`, `lastName` (тело JSON) |
+| `PUT /users/attributes` (FreeIPA) | `name` (параметр запроса), объект JSON с изменёнными полями из `givenname`, `sn`, `cn`, `mail`, `homedirectory`, `loginshell` |
 | `PUT /users/email` (FreeIPA) | `name` (параметр запроса), `email` (тело JSON) |
 | `PUT /users/password` (FreeIPA) | `name` (параметр запроса), `password` (тело JSON) |
+| `PUT /users/preserve`, `PUT /users/restore` (FreeIPA) | `name` (параметр запроса). Удаление активного пользователя с сохранением записи или восстановление записи по логину. |
 | `DELETE /users` (FreeIPA) | `name` (параметр запроса) |
-| `POST /groups`, `PUT /groups` (FreeIPA) | `name` (параметр запроса), `description` (тело JSON) |
+| `POST /groups`, `PUT /groups` (FreeIPA) | `name` (параметр запроса), `description` (тело JSON), `posix`, `gidNumber`. POST по умолчанию создаёт POSIX-группу. При PUT значение `posix: true` преобразует группу в POSIX. Необязательное поле `gidNumber` задаёт GID. |
 | `DELETE /groups` (FreeIPA) | `name` (параметр запроса) |
 | `PUT /users/status` (FreeIPA) | `username`, `disabled` |
+| `PUT /groups/member-managers` (FreeIPA) | `name`, `manager`, `managerGroup`, `add` (параметры запроса) |
 | `PUT /groups/members` (FreeIPA) | `group`, `member`, необязательный `nestedGroup` |
 | `DELETE /groups/members` (FreeIPA) | `group`, `memberDn` |
 
@@ -75,9 +99,17 @@ Authorization: Bearer <token>
 
 `GET /api/ldap/group-policies/links` возвращает прямые привязки. `GET /api/ldap/group-policies/inheritance?targetDn=...` возвращает ссылки, допущенные по наследованию в цепочке домена и OU. Поле `order` содержит позицию в `gPLink` исходного контейнера. Расчёт применимости по сайту, правам и WMI выполняется отдельно. Обе операции требуют `ROLE_ADMIN`.
 
+`GET /api/ldap/group-policies/inheritance/report?targetDn=...` возвращает DN цели и те же ссылки с видимым названием, состояниями пользовательской и компьютерной частей и их версиями в AD. Передайте `siteDn`, чтобы включить ссылки выбранного сайта AD. Блокировка наследования исключает обычные ссылки сайта и сохраняет включённые принудительные ссылки. Недоступные данные возвращаются как `null`. Диалог наследования экспортирует строки в CSV. Требуется `ROLE_ADMIN`.
+
+Поле `wmiFilter` имеет статус `CONFIGURED`, если Directory нашёл фильтр в текущем домене, `UNRESOLVED`, если объект недоступен или принадлежит другому домену, `INVALID_REFERENCE` для неверного формата и `NOT_REPORTED`, если LDAP не вернул ссылку. Настроенный фильтр требуется вычислить на целевом компьютере. [Проверка WMI-фильтра в Windows](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gpol/494e3623-391d-40ba-a648-672119a07b5f)
+
+Поле `applyPermissions` содержит разрешающие и запрещающие записи DACL в порядке списка доступа. Для каждой записи показаны SID получателя и признак наследования. Недоступный или частично разобранный DACL имеет отдельный статус. Для расчёта эффективных прав требуется контекст безопасности целевой учётной записи Windows. [Расширенное право Apply Group Policy](https://learn.microsoft.com/en-us/windows/win32/adschema/r-apply-group-policy)
+
 `GET /api/ldap/group-policies/target?targetDn=...` возвращает привязки контейнера и `revision`. Для `PUT /api/ldap/group-policies/target/link` передайте `targetDn`, `policyDn`, `remove`, `order`, `enabled` и `enforced` как параметры запроса, а `revision` из ответа GET как поле JSON. При HTTP 409 загрузите контейнер заново. Для `PUT /api/ldap/group-policies/name` передайте `policyDn` как параметр запроса и `displayName` в JSON. Запись требует роли администратора приложения и соответствующих прав в AD.
 
 `PUT /api/ldap/group-policies/sections?policyDn=...` принимает JSON с исходным `flags` и значениями `userEnabled`, `computerEnabled`. `PUT /api/ldap/group-policies/target/inheritance?targetDn=...` принимает исходное `options` (поле `inheritanceOptions` из ответа GET, включая null) и `blocked`. `GET /api/ldap/group-policies/sysvol?policyDn=...` возвращает состояние шаблона и версии AD и SYSVOL. Требуется роль `ROLE_ADMIN`.
+
+Карточки объектов FreeIPA доступны через `GET /api/freeipa/users/details?name=...` и `GET /api/freeipa/groups/details?name=...`. Оба запроса требуют `ROLE_READER` и возвращают JSON-объект с видимыми атрибутами профиля и членства в виде массивов строк. Запрос выполняется с правами вошедшего оператора FreeIPA.
 
 ## Политики FreeIPA
 
@@ -137,6 +169,24 @@ Content-Type: application/json
 ```
 
 Результат содержит количество обработанных записей и список ошибок по объектам.
+
+### Разблокировка пользователя Active Directory
+
+`POST /api/users/unlock?distinguishedName=<DN в URL-кодировке>` возвращает 204 при успехе. Требуются сеанс администратора приложения и право записи `lockoutTime` на объект пользователя в AD.
+
+### Создание подразделения Active Directory
+
+`POST /api/ldap/organizational-units` принимает JSON с полями `parentDn`, `name` и необязательным `description`. Родителем может быть корень текущего домена или существующее подразделение в нём. При успехе API возвращает 201 и DN созданного подразделения обычным текстом. Требуются роль администратора приложения и разрешение AD на создание подразделения в выбранной ветке.
+
+Для изменения существующего подразделения отправьте `PUT /api/ldap/organizational-units/description?distinguishedName=<DN в URL-кодировке>` со строковым полем `description` в JSON. Пустая строка очищает атрибут. При успехе API возвращает 204. Требуются роль администратора приложения и право записи описания подразделения в AD.
+
+`PUT /api/ldap/organizational-units/location?distinguishedName=<DN в URL-кодировке>` принимает поля `parentDn` и `name`. Операция переименовывает или перемещает подразделение вместе с дочерними объектами и возвращает итоговый DN обычным текстом. Требуются роль администратора приложения и права AD на соответствующее переименование или перемещение.
+
+`DELETE /api/ldap/organizational-units?distinguishedName=<DN в URL-кодировке>` удаляет пустое подразделение. При успехе API возвращает 204, при наличии дочерних объектов — 409, при отсутствии подразделения — 404. Требуются роль администратора приложения и право удаления подразделения в AD.
+
+### Изменение карточки принтера Active Directory
+
+`POST /api/printers/metadata?distinguishedName=<DN в URL-кодировке>` обновляет `description` и `location` опубликованного принтера. Передайте нужные поля в JSON. Пропущенное поле или `null` сохраняет значение, пустая строка очищает его. При успехе API возвращает 204. Требуются роль администратора приложения и соответствующие права записи в AD.
 
 ### Состояние инвентаризации
 

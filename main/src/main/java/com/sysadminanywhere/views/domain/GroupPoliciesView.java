@@ -1,11 +1,15 @@
 package com.sysadminanywhere.views.domain;
 
+import com.sysadminanywhere.common.directory.dto.GroupPolicySecuritySettingsDto;
+import com.sysadminanywhere.common.directory.dto.GroupPolicyInheritanceReport;
+
 import com.sysadminanywhere.client.directory.LdapServiceClient;
 import com.sysadminanywhere.common.directory.dto.EntryDto;
 import com.sysadminanywhere.common.directory.dto.GroupPolicyLinkDto;
 import com.sysadminanywhere.common.directory.dto.GroupPolicyOptionsDto;
 import com.sysadminanywhere.common.directory.dto.GroupPolicyTargetDto;
 import com.sysadminanywhere.service.LocaleService;
+import com.sysadminanywhere.service.ReportQueryService;
 import com.vaadin.flow.component.button.Button;
 import com.vaadin.flow.component.grid.Grid;
 import com.vaadin.flow.component.dialog.Dialog;
@@ -18,14 +22,19 @@ import com.vaadin.flow.component.orderedlayout.HorizontalLayout;
 import com.vaadin.flow.component.textfield.TextField;
 import com.vaadin.flow.component.html.H3;
 import com.vaadin.flow.component.html.Span;
+import com.vaadin.flow.component.html.Anchor;
 import com.vaadin.flow.component.orderedlayout.VerticalLayout;
 import com.vaadin.flow.router.HasDynamicTitle;
 import com.vaadin.flow.router.Route;
+import com.vaadin.flow.server.streams.DownloadHandler;
+import com.vaadin.flow.server.streams.DownloadResponse;
 import jakarta.annotation.security.RolesAllowed;
 import org.springframework.context.MessageSource;
 import org.springframework.web.client.RestClientException;
 
 import javax.naming.InvalidNameException;
+import java.io.ByteArrayInputStream;
+import java.nio.charset.StandardCharsets;
 import javax.naming.ldap.LdapName;
 import java.util.List;
 
@@ -35,6 +44,7 @@ public class GroupPoliciesView extends VerticalLayout implements HasDynamicTitle
     private final LdapServiceClient directory;
     private final MessageSource messages;
     private final LocaleService locale;
+    private final ReportQueryService reports;
     private final Grid<EntryDto> policies = new Grid<>();
     private final Grid<GroupPolicyLinkDto> links = new Grid<>();
     private final Span status = new Span();
@@ -48,10 +58,12 @@ public class GroupPoliciesView extends VerticalLayout implements HasDynamicTitle
     private List<GroupPolicyLinkDto> directLinks = List.of();
     private boolean linksAvailable;
 
-    public GroupPoliciesView(LdapServiceClient directory, MessageSource messages, LocaleService locale) {
+    public GroupPoliciesView(LdapServiceClient directory, MessageSource messages, LocaleService locale,
+                             ReportQueryService reports) {
         this.directory = directory;
         this.messages = messages;
         this.locale = locale;
+        this.reports = reports;
 
         policies.addColumn(policy -> attribute(policy, "displayName")).setHeader(message("name")).setSortable(true);
         policies.addColumn(policy -> version(policy, true)).setHeader(message("user_version")).setAutoWidth(true);
@@ -120,6 +132,7 @@ public class GroupPoliciesView extends VerticalLayout implements HasDynamicTitle
 
     private void inspectSysvol(EntryDto policy) {
         Dialog dialog = new Dialog();
+        dialog.setWidth("min(50rem, 95vw)");
         dialog.setHeaderTitle(message("sysvol") + " · " + attribute(policy, "displayName"));
         try {
             var result = directory.inspectGroupPolicySysvol(policy.getDn());
@@ -128,11 +141,27 @@ public class GroupPoliciesView extends VerticalLayout implements HasDynamicTitle
                 dialog.add(new Span(message("sysvol_versions", result.directoryVersion().toString(),
                         result.templateVersion().toString())));
             }
+            if (result.securitySettings() != null) showSysvolSecuritySettings(dialog, result.securitySettings());
         } catch (RestClientException exception) {
             dialog.add(new Span(message("sysvol_unreadable")));
         }
         dialog.getFooter().add(new Button(message("close"), event -> dialog.close()));
         dialog.open();
+    }
+
+    private void showSysvolSecuritySettings(Dialog dialog, GroupPolicySecuritySettingsDto security) {
+        dialog.add(new com.vaadin.flow.component.html.H4(message("sysvol_security")));
+        if (security.status() != GroupPolicySecuritySettingsDto.Status.AVAILABLE) {
+            dialog.add(new Span(message("sysvol_security_" + security.status().name().toLowerCase(java.util.Locale.ROOT))));
+            return;
+        }
+        Grid<GroupPolicySecuritySettingsDto.Setting> settings = new Grid<>();
+        settings.addColumn(GroupPolicySecuritySettingsDto.Setting::section).setHeader(message("sysvol_security_section"));
+        settings.addColumn(GroupPolicySecuritySettingsDto.Setting::name).setHeader(message("sysvol_security_name"));
+        settings.addColumn(GroupPolicySecuritySettingsDto.Setting::value).setHeader(message("sysvol_security_value"));
+        settings.setItems(security.settings());
+        settings.setHeight("18rem");
+        dialog.add(settings);
     }
 
     private void openSections(EntryDto policy) {
@@ -311,24 +340,31 @@ public class GroupPoliciesView extends VerticalLayout implements HasDynamicTitle
         dialog.setWidth("min(64rem, 95vw)");
         TextField target = new TextField(message("inheritance_target"));
         target.setWidthFull();
+        TextField site = new TextField(message("inheritance_site"));
+        site.setWidthFull();
+        site.setClearButtonVisible(true);
         Span resultStatus = new Span();
         resultStatus.getElement().setAttribute("role", "status");
-        Grid<GroupPolicyLinkDto> inherited = new Grid<>();
-        inherited.addColumn(link -> policyEntries.stream()
-                .filter(policy -> sameDn(policy.getDn(), link.policyDn()))
-                .map(policy -> attribute(policy, "displayName"))
-                .findFirst().orElse(link.policyDn())).setHeader(message("name"));
-        inherited.addColumn(GroupPolicyLinkDto::targetDn).setHeader(message("target"));
-        inherited.addColumn(GroupPolicyLinkDto::order).setHeader(message("order")).setAutoWidth(true);
-        inherited.addColumn(link -> message(link.enforced() ? "yes" : "no")).setHeader(message("enforced"));
+        Grid<GroupPolicyInheritanceReport.Row> inherited = new Grid<>();
+        inherited.addColumn(this::reportPolicyName).setHeader(message("name"));
+        inherited.addColumn(row -> row.link().targetDn()).setHeader(message("target"));
+        inherited.addColumn(row -> row.link().order()).setHeader(message("order")).setAutoWidth(true);
+        inherited.addColumn(row -> reportSection(row.link().enforced())).setHeader(message("enforced"));
+        inherited.addColumn(row -> reportSection(row.userEnabled())).setHeader(message("report_user_section"));
+        inherited.addColumn(row -> reportSection(row.computerEnabled())).setHeader(message("report_computer_section"));
+        inherited.addColumn(row -> reportWmiFilter(row.wmiFilter())).setHeader(message("report_wmi"));
+        inherited.addColumn(row -> reportApplyPermissions(row.applyPermissions()))
+                .setHeader(message("report_apply_permissions")).setResizable(true);
         inherited.setHeight("18rem");
         VerticalLayout inheritanceControls = new VerticalLayout();
         inheritanceControls.setPadding(false);
-        target.addValueChangeListener(event -> {
+        Runnable clearReport = () -> {
             inheritanceControls.removeAll();
             inherited.setItems();
             resultStatus.setText("");
-        });
+        };
+        target.addValueChangeListener(event -> clearReport.run());
+        site.addValueChangeListener(event -> clearReport.run());
         Button load = new Button(message("load"), event -> {
             inherited.setItems();
             inheritanceControls.removeAll();
@@ -339,8 +375,11 @@ public class GroupPoliciesView extends VerticalLayout implements HasDynamicTitle
             target.setInvalid(false);
             try {
                 GroupPolicyTargetDto snapshot = directory.getGroupPolicyTarget(target.getValue().strip());
-                var result = directory.getGroupPolicyInheritance(snapshot.targetDn());
-                inherited.setItems(result);
+                String siteDn = site.getValue().strip();
+                var report = directory.getGroupPolicyInheritanceReport(snapshot.targetDn(),
+                        siteDn.isEmpty() ? null : siteDn);
+                inherited.setItems(report.rows());
+                if (!report.rows().isEmpty()) inheritanceControls.add(inheritanceDownload(report));
                 if (snapshot.supportsInheritance()) {
                     int options = snapshot.inheritanceOptions() == null ? 0 : snapshot.inheritanceOptions();
                     Checkbox block = new Checkbox(message("block_inheritance"), (options & 1) != 0);
@@ -355,15 +394,62 @@ public class GroupPoliciesView extends VerticalLayout implements HasDynamicTitle
                     });
                     inheritanceControls.add(new HorizontalLayout(block, save), saveStatus);
                 }
-                resultStatus.setText(result.isEmpty() ? message("links_empty") : "");
+                resultStatus.setText(report.rows().isEmpty() ? message("links_empty") : "");
             } catch (RestClientException exception) {
                 resultStatus.setText(message("links_error"));
             }
         });
-        dialog.add(new Span(message("inheritance_scope")), target, load, inheritanceControls, resultStatus, inherited);
+        dialog.add(new Span(message("inheritance_scope")), target, site, load, inheritanceControls, resultStatus, inherited);
         dialog.getFooter().add(new Button(message("close"), event -> dialog.close()));
         dialog.open();
         target.focus();
+    }
+
+    private Anchor inheritanceDownload(GroupPolicyInheritanceReport report) {
+        var columns = List.of(message("inheritance_target"), message("report_site_dn"), message("name"), message("report_policy_dn"),
+                message("target"), message("order"), message("enforced"), message("report_user_section"),
+                message("report_computer_section"), message("user_version"), message("computer_version"), message("report_wmi"),
+                message("report_apply_permissions"));
+        return new Anchor(DownloadHandler.fromInputStream(event -> {
+            var rows = report.rows().stream().map(row -> List.of(report.targetDn(),
+                    java.util.Objects.toString(report.siteDn(), ""), reportPolicyName(row),
+                    row.link().policyDn(), row.link().targetDn(), Integer.toString(row.link().order()),
+                    reportSection(row.link().enforced()), reportSection(row.userEnabled()), reportSection(row.computerEnabled()),
+                    java.util.Objects.toString(row.userVersion(), ""), java.util.Objects.toString(row.computerVersion(), ""),
+                    reportWmiFilter(row.wmiFilter()), reportApplyPermissions(row.applyPermissions()))).toList();
+            byte[] csv = reports.csv(columns, rows).getBytes(StandardCharsets.UTF_8);
+            return new DownloadResponse(new ByteArrayInputStream(csv), "gpo-inheritance.csv", "text/csv; charset=UTF-8", csv.length);
+        }), messages.getMessage("report_parameters.csv", null, locale.getCurrentLocale()));
+    }
+
+    private String reportPolicyName(GroupPolicyInheritanceReport.Row row) {
+        return row.displayName() == null || row.displayName().isBlank() ? row.link().policyDn() : row.displayName();
+    }
+
+    private String reportSection(Boolean enabled) {
+        return message(enabled == null ? "report_unknown" : enabled ? "yes" : "no");
+    }
+
+    private String reportWmiFilter(GroupPolicyInheritanceReport.WmiFilter filter) {
+        if (filter == null) return message("report_unknown");
+        String label = message("report_wmi_" + filter.status().name().toLowerCase(java.util.Locale.ROOT));
+        if (filter.id() == null) return label;
+        String reference = filter.displayName() == null || filter.displayName().isBlank()
+                ? filter.domain() + " / " + filter.id() : filter.displayName();
+        return reference + " · " + label;
+    }
+
+    private String reportApplyPermissions(GroupPolicyInheritanceReport.ApplyPermissions permissions) {
+        if (permissions == null) return message("report_unknown");
+        String rules = permissions.rules().stream().map(rule -> message(
+                rule.allowed() ? "report_apply_allow" : "report_apply_deny", rule.sid())
+                + (rule.inherited() ? " " + message("report_apply_inherited") : ""))
+                .collect(java.util.stream.Collectors.joining("; "));
+        if (permissions.status() == GroupPolicyInheritanceReport.ApplyPermissions.Status.AVAILABLE && !rules.isEmpty()) {
+            return rules;
+        }
+        String status = message("report_apply_" + permissions.status().name().toLowerCase(java.util.Locale.ROOT));
+        return rules.isEmpty() ? status : status + " · " + rules;
     }
 
     private void showDetails(EntryDto policy) {
