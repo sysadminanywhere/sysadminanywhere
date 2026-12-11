@@ -1,0 +1,44 @@
+package com.sysadminanywhere.directory.service;
+
+import com.sysadminanywhere.common.directory.dto.GroupPolicyInheritanceReport.Applicability;
+import com.sysadminanywhere.common.directory.dto.GroupPolicyInheritanceReport.PolicySource;
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+
+class GroupPolicyLocalRsopTest {
+    @Test
+    void reportsTheObservedLocalPolicyWithoutAnAdLink() {
+        var row = GroupPolicyLocalRsop.localPolicy("computer|APPLIES|true|2", false);
+
+        assertEquals(PolicySource.LOCAL, row.source());
+        assertEquals(Applicability.APPLIES, row.computerApplicability());
+        assertEquals(Boolean.TRUE, row.computerEnabled());
+        assertEquals(2, row.computerVersion());
+        assertNull(row.link());
+        assertNull(row.computerEffectiveApply());
+        assertNull(row.applicability());
+    }
+
+    @Test
+    void distinguishesAnExcludedLocalPolicyFromUnavailableResults() {
+        assertEquals(Applicability.DOES_NOT_APPLY,
+                GroupPolicyLocalRsop.localPolicy("computer|DOES_NOT_APPLY||", false).computerApplicability());
+        assertEquals(Applicability.UNDETERMINED,
+                GroupPolicyLocalRsop.localPolicy("", false).computerApplicability());
+    }
+
+    @Test
+    void reportsUserAndComputerSectionsIndependently() {
+        var row = GroupPolicyLocalRsop.localPolicy("computer|APPLIES|true|2\r\nuser|DOES_NOT_APPLY|true|0", true);
+        assertEquals(Applicability.DOES_NOT_APPLY, row.applicability());
+        assertEquals(0, row.userVersion());
+        assertEquals(Boolean.TRUE, row.userEnabled());
+        assertEquals(Applicability.APPLIES, row.computerApplicability());
+        assertEquals(2, row.computerVersion());
+
+        assertEquals(Applicability.UNDETERMINED,
+                GroupPolicyLocalRsop.localPolicy("computer|APPLIES|true|2", true).applicability());
+    }
+}

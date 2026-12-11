@@ -1,6 +1,10 @@
 package com.sysadminanywhere.directory.service;
 
 import com.sysadminanywhere.common.directory.dto.GroupPolicyInheritanceReport;
+import com.sysadminanywhere.common.directory.dto.GroupPolicyInheritanceReport.Applicability;
+import com.sysadminanywhere.common.directory.dto.GroupPolicyInheritanceReport.EffectiveApply;
+import com.sysadminanywhere.common.directory.dto.GroupPolicyInheritanceReport.LoopbackMode;
+import com.sysadminanywhere.common.directory.dto.GroupPolicyInheritanceReport.PolicySource;
 import com.sysadminanywhere.common.directory.dto.GroupPolicyInheritanceReport.WmiFilter;
 
 import com.sysadminanywhere.common.PageResponse;
@@ -693,50 +697,213 @@ public class LdapService {
         }
     }
 
-    public GroupPolicyInheritanceReport getGroupPolicyInheritanceReport(String targetDn, String siteDn) throws LdapException {
+    public GroupPolicyInheritanceReport getGroupPolicyInheritanceReport(
+            String targetDn, String siteDn, String computerHost, String userDn, LoopbackMode requestedMode)
+            throws LdapException {
+        Entry user = resolvePolicyUser(userDn);
+        String reportUser = user == null ? null : user.getDn().getName();
+        Set<String> userSids = user == null ? Set.of() : policyAccountSids(user);
+        PolicyComputer selectedComputer = resolvePolicyComputer(computerHost);
+        String computer = selectedComputer == null ? null : selectedComputer.host();
         Dn target = parsePolicyDn(targetDn);
         GroupPolicyTargetDto site = siteDn == null || siteDn.isBlank() ? null : getGroupPolicyTarget(siteDn);
         if (site != null && site.supportsInheritance()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "The site DN must identify an AD site");
         }
         String reportSite = site == null ? null : site.targetDn();
-        var links = collectGroupPolicyInheritance(target, site);
-        if (links.isEmpty()) return new GroupPolicyInheritanceReport(target.getName(), reportSite, List.of());
+        var targetLinks = collectGroupPolicyInheritance(target, site);
+        LoopbackMode mode = resolveLoopbackMode(requestedMode, user, selectedComputer);
+        List<ScopedPolicyLink> links;
+        if (mode == LoopbackMode.MERGE || mode == LoopbackMode.REPLACE) {
+            var userLinks = mode == LoopbackMode.MERGE
+                    ? collectGroupPolicyInheritance(user.getDn().getParent(), site, false) : List.<GroupPolicyLinkDto>of();
+            var computerLinks = collectGroupPolicyInheritance(selectedComputer.dn().getParent(), site, false);
+            links = loopbackLinks(mode, userLinks, computerLinks);
+        } else {
+            links = targetLinks.stream().map(link -> new ScopedPolicyLink(link, null)).toList();
+        }
+        var rows = new ArrayList<GroupPolicyInheritanceReport.Row>(links.size() + 1);
+        if (computer != null) {
+            var credentials = policyCredentials();
+            var sid = user == null ? null : user.get("objectSid");
+            String userSid = sid == null ? null : GroupPolicyApplyPermissions.decodeSid(sid.getBytes());
+            rows.add(GroupPolicyLocalRsop.read(computer, credentials.principal(), credentials.password(), user != null, userSid));
+        }
+        if (links.isEmpty()) {
+            return new GroupPolicyInheritanceReport(target.getName(), reportSite, reportUser, computer, mode, rows);
+        }
 
-        Map<Dn, Entry> policies = new HashMap<>();
+        Map<javax.naming.ldap.LdapName, Entry> policies = new HashMap<>();
         var policyBase = new Dn("CN=Policies,CN=System," + baseDn.getName());
         for (Entry entry : search(policyBase, "(objectClass=groupPolicyContainer)", SearchScope.ONELEVEL,
                 null, GroupPolicyApplyPermissions.daclOnly(), "displayName", "flags", "versionNumber",
-                "gPCWQLFilter", "nTSecurityDescriptor")) {
-            policies.put(entry.getDn(), entry);
+                "gPCWQLFilter", "gPCUserExtensionNames", "gPCMachineExtensionNames", "nTSecurityDescriptor")) {
+            var key = policyDnKey(entry.getDn().getName());
+            if (key != null) policies.put(key, entry);
         }
-        var rows = new ArrayList<GroupPolicyInheritanceReport.Row>(links.size());
         var filters = new HashMap<String, WmiFilter>();
-        for (var link : links) {
-            Entry policy = null;
-            try {
-                policy = policies.get(new Dn(link.policyDn()));
-            } catch (org.apache.directory.api.ldap.model.exception.LdapInvalidDnException ignored) {
-                // Keep the link visible when its policy metadata cannot be resolved.
-            }
+        for (var scoped : links) {
+            var link = scoped.link();
+            Entry policy = policies.get(policyDnKey(link.policyDn()));
             var displayName = policy == null ? null : policy.get("displayName");
             Long flags = policyNumber(policy, "flags");
             Long version = policyNumber(policy, "versionNumber");
+            Integer userVersion = version == null ? null : (int) (version >>> 16) & 0xffff;
+            Integer computerVersion = version == null ? null : (int) (version & 0xffff);
+            var userExtensions = policy == null ? null : policy.get("gPCUserExtensionNames");
+            var computerExtensions = policy == null ? null : policy.get("gPCMachineExtensionNames");
             var filter = policy == null ? null : policy.get("gPCWQLFilter");
-            WmiFilter wmi = reportWmiFilter(filter == null ? null : filter.getString(), filters);
+            WmiFilter wmi = reportWmiFilter(filter == null ? null : filter.getString(), filters, computer);
             var descriptor = policy == null ? null : policy.get("nTSecurityDescriptor");
+            var permissions = GroupPolicyApplyPermissions.read(descriptor == null ? null : descriptor.getBytes());
+            Boolean userEnabled = flags == null ? null : (flags & 1) == 0;
+            Boolean computerEnabled = flags == null ? null : (flags & 2) == 0;
+            EffectiveApply effective = user == null ? null : GroupPolicyApplyPermissions.effective(permissions, userSids);
+            EffectiveApply computerEffective = selectedComputer == null ? null
+                    : GroupPolicyApplyPermissions.effective(permissions, selectedComputer.tokenSids());
+            Applicability applicability = user == null || selectedComputer == null ? null
+                    : mode == LoopbackMode.UNAVAILABLE ? Applicability.UNDETERMINED
+                    : evaluateSectionApplicability(userEnabled, userVersion,
+                            userExtensions == null ? null : userExtensions.getString(), effective, wmi.status());
+            Applicability computerApplicability = selectedComputer == null || scoped.source() == PolicySource.USER
+                    ? null : evaluateSectionApplicability(computerEnabled, computerVersion,
+                            computerExtensions == null ? null : computerExtensions.getString(), computerEffective, wmi.status());
             rows.add(new GroupPolicyInheritanceReport.Row(link,
                     displayName == null ? null : displayName.getString(),
-                    flags == null ? null : (flags & 1) == 0,
-                    flags == null ? null : (flags & 2) == 0,
-                    version == null ? null : (int) (version >>> 16) & 0xffff,
-                    version == null ? null : (int) (version & 0xffff), wmi,
-                    GroupPolicyApplyPermissions.read(descriptor == null ? null : descriptor.getBytes())));
+                    userEnabled,
+                    computerEnabled,
+                    userVersion,
+                    computerVersion, wmi,
+                    permissions, effective, applicability, computerEffective, computerApplicability, scoped.source()));
         }
-        return new GroupPolicyInheritanceReport(target.getName(), reportSite, rows);
+        return new GroupPolicyInheritanceReport(target.getName(), reportSite, reportUser, computer, mode, rows);
     }
 
-    private WmiFilter reportWmiFilter(String reference, Map<String, WmiFilter> filters) throws LdapException {
+    static javax.naming.ldap.LdapName policyDnKey(String dn) {
+        try {
+            return new javax.naming.ldap.LdapName(dn);
+        } catch (javax.naming.InvalidNameException exception) {
+            return null;
+        }
+    }
+
+    record ScopedPolicyLink(GroupPolicyLinkDto link, PolicySource source) {}
+
+    static List<ScopedPolicyLink> loopbackLinks(LoopbackMode mode, List<GroupPolicyLinkDto> userLinks,
+                                                  List<GroupPolicyLinkDto> computerLinks) {
+        var result = new ArrayList<ScopedPolicyLink>();
+        if (mode == LoopbackMode.MERGE) appendPolicyPass(result, userLinks, PolicySource.USER);
+        appendPolicyPass(result, computerLinks, PolicySource.COMPUTER);
+        return result;
+    }
+
+    private static void appendPolicyPass(List<ScopedPolicyLink> result, List<GroupPolicyLinkDto> links,
+                                         PolicySource source) {
+        // The inheritance collector visits the nearest scope first. Each policy pass processes
+        // non-enforced links in reverse order, then enforced links in their collected order.
+        for (var link : links.reversed()) {
+            if (!link.enforced()) result.add(new ScopedPolicyLink(link, source));
+        }
+        for (var link : links) {
+            if (link.enforced()) result.add(new ScopedPolicyLink(link, source));
+        }
+    }
+
+    private LoopbackMode resolveLoopbackMode(LoopbackMode requested, Entry user, PolicyComputer computer) {
+        if (requested == LoopbackMode.UNAVAILABLE || requested != null && (user == null || computer == null)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Loopback mode requires a user and computer");
+        }
+        if (user == null || computer == null) return null;
+        if (requested != null) return requested;
+        var credentials = policyCredentials();
+        String value = GroupPolicyWinRm.execute(computer.host(), credentials.principal(), credentials.password(), """
+                $ErrorActionPreference = 'Stop'
+                $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SOFTWARE\\Policies\\Microsoft\\Windows\\System')
+                if ($null -eq $key) { '0'; exit 0 }
+                try {
+                    if ($key.GetValueNames() -notcontains 'UserPolicyMode') { '0'; exit 0 }
+                    if ($key.GetValueKind('UserPolicyMode') -eq 'DWord') { $key.GetValue('UserPolicyMode') }
+                } finally { $key.Dispose() }
+                """);
+        return switch (value) {
+            case "0" -> LoopbackMode.NORMAL;
+            case "1" -> LoopbackMode.MERGE;
+            case "2" -> LoopbackMode.REPLACE;
+            default -> LoopbackMode.UNAVAILABLE;
+        };
+    }
+
+    static Applicability evaluateApplicability(Boolean sectionEnabled, EffectiveApply access, WmiFilter.Status wmi) {
+        if (Boolean.FALSE.equals(sectionEnabled) || access == EffectiveApply.DENIED || wmi == WmiFilter.Status.NO_MATCH) {
+            return Applicability.DOES_NOT_APPLY;
+        }
+        if (Boolean.TRUE.equals(sectionEnabled) && access == EffectiveApply.ALLOWED
+                && (wmi == WmiFilter.Status.MATCH || wmi == WmiFilter.Status.NOT_REPORTED)) {
+            return Applicability.APPLIES;
+        }
+        return Applicability.UNDETERMINED;
+    }
+
+    static Applicability evaluateSectionApplicability(Boolean sectionEnabled, Integer version, String extensions,
+                                                     EffectiveApply access, WmiFilter.Status wmi) {
+        // A zero version can also result from counter rollover. Keep a section with registered extensions.
+        if (Integer.valueOf(0).equals(version) && (extensions == null || extensions.isBlank())) {
+            return Applicability.DOES_NOT_APPLY;
+        }
+        return evaluateApplicability(sectionEnabled, access, wmi);
+    }
+
+    private Entry resolvePolicyUser(String userDn) throws LdapException {
+        if (userDn == null || userDn.isBlank()) return null;
+        Dn dn = parsePolicyDn(userDn);
+        if (!dn.isDescendantOf(baseDn) || dn.equals(baseDn)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Expected a user DN in this domain");
+        }
+        var entries = searchWithAttributes(dn, "(&(objectClass=user)(objectCategory=person))",
+                SearchScope.OBJECT, "objectSid", "tokenGroups", "sIDHistory");
+        if (entries.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found");
+        return entries.getFirst();
+    }
+
+    private static Set<String> policyAccountSids(Entry entry) {
+        var groups = entry.get("tokenGroups");
+        var account = entry.get("objectSid");
+        if (groups == null || groups.size() == 0 || account == null) return Set.of();
+
+        var sids = new HashSet<>(Set.of("S-1-1-0", "S-1-5-11"));
+        for (var attribute : java.util.Arrays.asList(account, groups, entry.get("sIDHistory"))) {
+            if (attribute == null) continue;
+            for (var value : attribute) {
+                if (value.isHumanReadable()) return Set.of();
+                String sid = GroupPolicyApplyPermissions.decodeSid(value.getBytes());
+                if (sid == null) return Set.of();
+                sids.add(sid);
+            }
+        }
+        return sids;
+    }
+
+    private record PolicyComputer(String host, Dn dn, Set<String> tokenSids) {}
+
+    private PolicyComputer resolvePolicyComputer(String computerHost) throws LdapException {
+        if (computerHost == null || computerHost.isBlank()) return null;
+        String host = computerHost.strip().toLowerCase(Locale.ROOT);
+        if (host.length() > 253 || !host.matches("[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?")
+                || !host.endsWith("." + domainName.toLowerCase(Locale.ROOT))) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Expected the DNS name of a computer in this domain");
+        }
+        String filter = "(&(objectClass=computer)(dNSHostName=" + host + "))";
+        var computers = searchWithAttributes(baseDn, filter, SearchScope.SUBTREE, "1.1");
+        if (computers.size() != 1) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Expected the DNS name of a computer in this domain");
+        }
+        // Active Directory computes tokenGroups for a base-object search.
+        var accounts = searchWithAttributes(computers.getFirst().getDn(), filter, SearchScope.OBJECT,
+                "objectSid", "tokenGroups", "sIDHistory");
+        return new PolicyComputer(host, computers.getFirst().getDn(), accounts.isEmpty() ? Set.of() : policyAccountSids(accounts.getFirst()));
+    }
+
+    private WmiFilter reportWmiFilter(String reference, Map<String, WmiFilter> filters, String computer) throws LdapException {
         if (reference == null || reference.isBlank()) return parseWmiFilterReference(reference);
         WmiFilter cached = filters.get(reference);
         if (cached != null) return cached;
@@ -746,15 +913,38 @@ public class LdapService {
         if (domainName.equalsIgnoreCase(parsed.domain())) {
             String id = parsed.id().toString().toUpperCase(Locale.ROOT);
             Dn dn = new Dn("CN={" + id + "},CN=SOM,CN=WMIPolicy,CN=System," + baseDn.getName());
-            var entries = searchWithAttributes(dn, "(objectClass=msWMI-Som)", SearchScope.OBJECT, "msWMI-Name");
+            var entries = searchWithAttributes(dn, "(objectClass=msWMI-Som)", SearchScope.OBJECT, "msWMI-Name", "msWMI-Parm2");
             if (!entries.isEmpty()) {
                 var name = entries.getFirst().get("msWMI-Name");
-                result = new WmiFilter(WmiFilter.Status.CONFIGURED, parsed.domain(), parsed.id(),
+                var definition = entries.getFirst().get("msWMI-Parm2");
+                var status = computer == null ? WmiFilter.Status.CONFIGURED
+                        : evaluateWmiFilter(computer, definition == null ? null : definition.getString());
+                result = new WmiFilter(status, parsed.domain(), parsed.id(),
                         name == null ? null : name.getString());
             }
         }
         filters.put(reference, result);
         return result;
+    }
+
+    private WmiFilter.Status evaluateWmiFilter(String computer, String definition) {
+        var credentials = policyCredentials();
+        return GroupPolicyWql.evaluate(computer, credentials.principal(), credentials.password(), definition);
+    }
+
+    private record PolicyCredentials(String principal, String password) {}
+
+    private PolicyCredentials policyCredentials() {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        String username = authentication.getName();
+        String service = normalizeService(authentication.getDetails() instanceof String details ? details : null);
+        String password = vaultService.getPassword(service, username);
+        if (password == null && !"legacy".equals(service)) {
+            password = vaultService.getPassword(username);
+        }
+        String principal = username.contains("@") || username.contains("\\")
+                ? username : username + "@" + domainName;
+        return new PolicyCredentials(principal, password);
     }
 
     private static final java.util.regex.Pattern WMI_FILTER_REFERENCE = java.util.regex.Pattern.compile(
@@ -786,6 +976,11 @@ public class LdapService {
     }
 
     private List<GroupPolicyLinkDto> collectGroupPolicyInheritance(Dn target, GroupPolicyTargetDto site) throws LdapException {
+        return collectGroupPolicyInheritance(target, site, true);
+    }
+
+    private List<GroupPolicyLinkDto> collectGroupPolicyInheritance(Dn target, GroupPolicyTargetDto site,
+                                                                   boolean requireScope) throws LdapException {
         if (!target.equals(baseDn) && !target.isDescendantOf(baseDn)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Target is outside the AD search base");
         }
@@ -796,7 +991,7 @@ public class LdapService {
                     "(|(objectClass=domainDNS)(objectClass=organizationalUnit))",
                     SearchScope.OBJECT, "gPLink", "gPOptions");
             if (scopes.isEmpty()) {
-                if (current.equals(target)) {
+                if (requireScope && current.equals(target)) {
                     throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Domain or OU not found");
                 }
                 continue;

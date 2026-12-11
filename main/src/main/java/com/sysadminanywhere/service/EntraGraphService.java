@@ -8,6 +8,7 @@ import com.vaadin.flow.server.VaadinServletResponse;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.client.OAuth2AuthorizeRequest;
@@ -16,6 +17,7 @@ import org.springframework.security.oauth2.core.OAuth2AuthorizationException;
 import org.springframework.security.oauth2.core.OAuth2Error;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.util.UriComponentsBuilder;
 
@@ -32,6 +34,7 @@ import java.util.UUID;
 public class EntraGraphService {
     private static final String HOST = "graph.microsoft.com";
     private static final String ROOT = "https://" + HOST + "/v1.0";
+    private static final long MAX_RETRY_WAIT_SECONDS = 2;
     private final DefaultOAuth2AuthorizedClientManager clients;
     private final ObjectMapper json;
     private final RestClient graph;
@@ -68,8 +71,7 @@ public class EntraGraphService {
 
     private Page read(String path, URI uri) {
         validateGraphUri(path, uri);
-        String body = graph.get().uri(uri).headers(headers -> headers.setBearerAuth(accessToken()))
-                .retrieve().body(String.class);
+        String body = readBody(graph, uri, accessToken());
         try {
             JsonNode response = body == null ? null : json.readTree(body);
             if (response == null || !response.path("value").isArray()) {
@@ -93,6 +95,34 @@ public class EntraGraphService {
         } catch (IOException | IllegalArgumentException exception) {
             throw new RestClientException("Invalid Microsoft Graph response", exception);
         }
+    }
+
+    static String readBody(RestClient graph, URI uri, String token) {
+        try {
+            return get(graph, uri, token);
+        } catch (HttpClientErrorException.TooManyRequests throttled) {
+            HttpHeaders headers = throttled.getResponseHeaders();
+            String retryAfter = headers == null ? null : headers.getFirst(HttpHeaders.RETRY_AFTER);
+            long seconds;
+            try {
+                seconds = retryAfter == null ? 1 : Long.parseLong(retryAfter.strip());
+            } catch (NumberFormatException exception) {
+                throw throttled;
+            }
+            if (seconds < 0 || seconds > MAX_RETRY_WAIT_SECONDS) throw throttled;
+            try {
+                Thread.sleep(Duration.ofSeconds(seconds));
+            } catch (InterruptedException exception) {
+                Thread.currentThread().interrupt();
+                throw new RestClientException("Microsoft Graph retry interrupted", exception);
+            }
+            return get(graph, uri, token);
+        }
+    }
+
+    private static String get(RestClient graph, URI uri, String token) {
+        return graph.get().uri(uri).headers(headers -> headers.setBearerAuth(token))
+                .retrieve().body(String.class);
     }
 
     static void validateGraphUri(String path, URI uri) {

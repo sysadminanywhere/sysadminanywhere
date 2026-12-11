@@ -2,12 +2,14 @@ package com.sysadminanywhere.directory.service;
 
 import com.sysadminanywhere.common.directory.dto.GroupPolicyInheritanceReport.ApplyPermissions;
 import com.sysadminanywhere.common.directory.dto.GroupPolicyInheritanceReport.ApplyPermissions.Rule;
+import com.sysadminanywhere.common.directory.dto.GroupPolicyInheritanceReport.EffectiveApply;
 import org.junit.jupiter.api.Test;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
@@ -25,6 +27,27 @@ class GroupPolicyApplyPermissionsTest {
         assertEquals(ApplyPermissions.Status.AVAILABLE, permissions.status());
         assertEquals(List.of(new Rule("S-1-5-11", false, true), new Rule("S-1-5-11", true, false)),
                 permissions.rules());
+    }
+
+    @Test
+    void evaluatesTheFirstApplicableEntryAcrossGroupSids() {
+        var allow = new Rule("S-1-5-21-100", true, true);
+        var deny = new Rule("S-1-5-21-200", false, false);
+        var token = Set.of(allow.sid(), deny.sid());
+        var available = ApplyPermissions.Status.AVAILABLE;
+
+        assertEquals(EffectiveApply.DENIED, GroupPolicyApplyPermissions.effective(
+                new ApplyPermissions(available, List.of(deny, allow)), token));
+        assertEquals(EffectiveApply.ALLOWED, GroupPolicyApplyPermissions.effective(
+                new ApplyPermissions(available, List.of(allow, deny)), token));
+        assertEquals(EffectiveApply.ALLOWED, GroupPolicyApplyPermissions.effective(
+                new ApplyPermissions(available, List.of(deny, allow)), Set.of(allow.sid())));
+        assertEquals(EffectiveApply.DENIED, GroupPolicyApplyPermissions.effective(
+                new ApplyPermissions(available, List.of()), token));
+        assertEquals(EffectiveApply.UNAVAILABLE, GroupPolicyApplyPermissions.effective(
+                new ApplyPermissions(ApplyPermissions.Status.PARTIAL, List.of(allow)), token));
+        assertEquals(EffectiveApply.UNAVAILABLE, GroupPolicyApplyPermissions.effective(
+                new ApplyPermissions(available, List.of(allow)), Set.of()));
     }
 
     @Test

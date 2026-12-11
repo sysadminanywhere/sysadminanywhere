@@ -1,6 +1,7 @@
 package com.sysadminanywhere.directory.service;
 
 import lombok.extern.slf4j.Slf4j;
+import org.apache.directory.api.ldap.codec.api.DefaultConfigurableBinaryAttributeDetector;
 import org.apache.directory.api.ldap.model.message.BindRequest;
 import org.apache.directory.api.ldap.model.message.BindRequestImpl;
 import org.apache.directory.api.ldap.model.message.ResultCodeEnum;
@@ -112,6 +113,9 @@ public class UserConnectionManager {
         config.setLdapHost(server);
         config.setLdapPort(port);
         config.setUseSsl(useSsl);
+        var binaryAttributes = new DefaultConfigurableBinaryAttributeDetector();
+        binaryAttributes.addBinaryAttribute("nTSecurityDescriptor", "tokenGroups", "sIDHistory");
+        config.setBinaryAttributeDetector(binaryAttributes);
         if (useSsl && !verifyCertificate) {
             // Preserve the existing application behavior: AD certificates are trusted
             // without requiring them to be installed in the JVM trust store.

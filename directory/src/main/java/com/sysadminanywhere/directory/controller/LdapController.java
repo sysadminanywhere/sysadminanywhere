@@ -86,9 +86,11 @@ public class LdapController {
     @GetMapping("/group-policies/inheritance/report")
     @PreAuthorize("hasRole('ADMIN')")
     public GroupPolicyInheritanceReport getGroupPolicyInheritanceReport(@RequestParam @NotBlank String targetDn,
-            @RequestParam(required = false) String siteDn)
+            @RequestParam(required = false) String siteDn, @RequestParam(required = false) String computerHost,
+            @RequestParam(required = false) String userDn,
+            @RequestParam(required = false) GroupPolicyInheritanceReport.LoopbackMode loopbackMode)
             throws LdapException {
-        return ldapService.getGroupPolicyInheritanceReport(targetDn, siteDn);
+        return ldapService.getGroupPolicyInheritanceReport(targetDn, siteDn, computerHost, userDn, loopbackMode);
     }
 
     @GetMapping("/group-policies/inheritance")

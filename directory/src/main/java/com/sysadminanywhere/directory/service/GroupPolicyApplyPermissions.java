@@ -3,6 +3,7 @@ package com.sysadminanywhere.directory.service;
 import com.sysadminanywhere.common.directory.dto.GroupPolicyInheritanceReport.ApplyPermissions;
 import com.sysadminanywhere.common.directory.dto.GroupPolicyInheritanceReport.ApplyPermissions.Rule;
 import com.sysadminanywhere.common.directory.dto.GroupPolicyInheritanceReport.ApplyPermissions.Status;
+import com.sysadminanywhere.common.directory.dto.GroupPolicyInheritanceReport.EffectiveApply;
 import org.apache.directory.api.ldap.codec.api.LdapApiServiceFactory;
 import org.apache.directory.api.ldap.codec.controls.OpaqueControlFactory;
 import org.apache.directory.api.ldap.model.message.controls.OpaqueControl;
@@ -12,6 +13,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Set;
 
 final class GroupPolicyApplyPermissions {
     private static final int SELF_RELATIVE = 0x8000;
@@ -35,6 +37,33 @@ final class GroupPolicyApplyPermissions {
         var control = new OpaqueControl(SD_FLAGS_OID, true);
         control.setEncodedValue(new byte[]{0x30, 0x03, 0x02, 0x01, 0x04});
         return control;
+    }
+
+    static EffectiveApply effective(ApplyPermissions permissions, Set<String> tokenSids) {
+        if (tokenSids.isEmpty()) return EffectiveApply.UNAVAILABLE;
+        if (permissions.status() == Status.NO_DACL) return EffectiveApply.ALLOWED;
+        if (permissions.status() != Status.AVAILABLE) return EffectiveApply.UNAVAILABLE;
+
+        for (Rule rule : permissions.rules()) {
+            if (tokenSids.contains(rule.sid())) {
+                return rule.allowed() ? EffectiveApply.ALLOWED : EffectiveApply.DENIED;
+            }
+            if (requiresLogonContext(rule.sid())) return EffectiveApply.UNAVAILABLE;
+        }
+        return EffectiveApply.DENIED;
+    }
+
+    private static boolean requiresLogonContext(String sid) {
+        return switch (sid) {
+            case "S-1-3-4", "S-1-5-1", "S-1-5-2", "S-1-5-3", "S-1-5-4",
+                    "S-1-5-6", "S-1-5-13", "S-1-5-14", "S-1-5-15",
+                    "S-1-5-64-10", "S-1-5-64-14", "S-1-5-64-21" -> true;
+            default -> sid.startsWith("S-1-5-5-") || sid.startsWith("S-1-18-");
+        };
+    }
+
+    static String decodeSid(byte[] bytes) {
+        return readSid(ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN), 0, bytes.length);
     }
 
     static ApplyPermissions read(byte[] descriptor) {

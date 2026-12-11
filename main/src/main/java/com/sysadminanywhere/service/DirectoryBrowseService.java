@@ -1,0 +1,110 @@
+package com.sysadminanywhere.service;
+
+import com.sysadminanywhere.client.directory.LdapCatalogClient;
+import com.sysadminanywhere.common.directory.DirectoryProvider;
+import com.sysadminanywhere.common.directory.dto.DirectorySearchResult.Entry;
+import com.sysadminanywhere.common.directory.model.GroupEntry;
+import com.sysadminanywhere.common.directory.model.UserEntry;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.security.oauth2.core.OAuth2AuthorizationException;
+import org.springframework.stereotype.Service;
+import org.springframework.web.client.HttpClientErrorException;
+
+import java.net.URI;
+import java.util.List;
+
+@Service
+public class DirectoryBrowseService {
+    private final ActiveDirectory activeDirectory;
+    private final CatalogAdapter catalog;
+
+    public DirectoryBrowseService(@Value("${app.directory.provider}") DirectoryProvider provider,
+                                  UsersService users, GroupsService groups, LdapCatalogClient ldap,
+                                  ObjectProvider<EntraGraphService> graph) {
+        activeDirectory = new ActiveDirectory(users, groups);
+        catalog = switch (provider) {
+            case AD -> null;
+            case FREEIPA -> new LdapCatalog(ldap, "freeipa");
+            case OPENLDAP -> new LdapCatalog(ldap, "openldap");
+            case ENTRA_ID -> new EntraCatalog(graph.getObject());
+        };
+    }
+
+    public ActiveDirectory activeDirectory() {
+        return activeDirectory;
+    }
+
+    public CatalogAdapter catalog() {
+        return catalog;
+    }
+
+    public record ActiveDirectory(UsersService users, GroupsService groups) {
+        public Page<UserEntry> users(Pageable page, String filter) {
+            return users.getAllOrThrow(page, filter, "cn", "description", "distinguishedName",
+                    "userAccountControl", "pwdLastSet");
+        }
+
+        public Page<GroupEntry> groups(Pageable page, String filter) {
+            return groups.getAllOrThrow(page, filter, "cn", "description", "distinguishedName");
+        }
+    }
+
+    public record CatalogPage(List<Entry> entries, URI next, boolean limitReached) {}
+
+    public sealed interface CatalogAdapter permits LdapCatalog, EntraCatalog {
+        CatalogPage search(boolean groups, String query, URI next);
+        CatalogPage members(String group, URI next);
+        String errorKey(RuntimeException exception);
+    }
+
+    public record LdapCatalog(LdapCatalogClient client, String provider) implements CatalogAdapter {
+        @Override
+        public CatalogPage search(boolean groups, String query, URI next) {
+            var result = groups ? client.groups(provider, query) : client.users(provider, query);
+            return new CatalogPage(result.entries(), null, result.limitReached());
+        }
+
+        @Override
+        public CatalogPage members(String group, URI next) {
+            var rows = client.members(provider, group).stream()
+                    .map(value -> new Entry(value, value, "", null)).toList();
+            return new CatalogPage(rows, null, false);
+        }
+
+        @Override
+        public String errorKey(RuntimeException exception) {
+            return provider + ".read_error";
+        }
+    }
+
+    private record EntraCatalog(EntraGraphService graph) implements CatalogAdapter {
+        @Override
+        public CatalogPage search(boolean groups, String query, URI next) {
+            return page(graph.search(groups, query, next));
+        }
+
+        @Override
+        public CatalogPage members(String group, URI next) {
+            return page(graph.members(group, next));
+        }
+
+        private static CatalogPage page(EntraGraphService.Page page) {
+            var rows = page.rows().stream()
+                    .map(row -> new Entry(row.id(), row.name(), row.detail(), null)).toList();
+            return new CatalogPage(rows, page.next(), false);
+        }
+
+        @Override
+        public String errorKey(RuntimeException exception) {
+            if (exception instanceof OAuth2AuthorizationException || exception instanceof HttpClientErrorException.Unauthorized) {
+                return "entra.session_expired";
+            }
+            if (exception instanceof HttpClientErrorException.Forbidden) return "entra.access_denied";
+            if (exception instanceof HttpClientErrorException.TooManyRequests) return "entra.throttled";
+            return "entra.read_error";
+        }
+    }
+}

@@ -1,6 +1,6 @@
 package com.sysadminanywhere.config;
 
-import com.sysadminanywhere.views.management.EntraView;
+import com.sysadminanywhere.views.management.users.UsersView;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
@@ -82,7 +82,7 @@ public class EntraSecurityConfiguration {
         OidcUserService oidc = new OidcUserService();
         http.authorizeHttpRequests(auth -> auth.requestMatchers(LOGIN_PAGE, AUTHORIZATION_PATH).permitAll());
         http.oauth2Login(login -> login.loginPage(LOGIN_PAGE)
-                .defaultSuccessUrl("/" + EntraView.ROUTE, true)
+                .defaultSuccessUrl("/" + UsersView.ROUTE, true)
                 .failureUrl(LOGIN_PAGE + "?error")
                 .userInfoEndpoint(userInfo -> userInfo.oidcUserService(request -> authorize(oidc.loadUser(request)))));
     }

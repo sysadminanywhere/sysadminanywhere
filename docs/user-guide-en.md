@@ -8,16 +8,16 @@ Sysadmin Anywhere is a web interface for Active Directory administration and rel
 
 ### 2.1 Login
 
-Open `/login`. The deployment's [directory provider](../README.md#environment-configuration) determines where you sign in and which workspace opens.
+Open `/login`. The deployment's [directory provider](../README.md#environment-configuration) determines how you sign in. All providers use **Management → Users** and **Management → Groups**.
 
 | Provider | Sign-in and workspace |
 | --- | --- |
 | Microsoft Active Directory | Sign in with your domain account. The dashboard opens. |
 | FreeIPA | Sign in with your FreeIPA username. Search users and groups and view direct members. Administrators with FreeIPA permissions can change account status and direct group membership. |
-| OpenLDAP | Sign in with your configured OpenLDAP username. Search users and groups and view direct members in read-only mode. |
+| OpenLDAP | Sign in with your configured OpenLDAP username. Search users and groups and view direct members. Administrators with LDAP permission can manage entries and membership supported by the configured schema. |
 | Microsoft Entra ID | Use the Microsoft sign-in button. Search users and groups and view direct members in read-only mode. |
 
-The interface shows actions available for the provider and your role. The rest of this guide describes the Active Directory workspace.
+The interface shows actions available for the provider and your role. The rest of this guide describes the features for Active Directory deployments.
 
 Every AD login has read access. Direct members of the domain's `Domain Admins` group can also change objects and use administrative features. Administrators can configure other group DNs or exact login names through `LDAP_ADMIN_GROUP_DNS` and `LDAP_ADMIN_USERS` in the Directory service. Readers can browse the dashboard, directory, inventory, incidents, reports, and help; editing controls and bulk selection are unavailable. WMI inventory scanning needs `LDAP_WMI_READ_USERS` set to its service login. Sign in again after a role change.
 

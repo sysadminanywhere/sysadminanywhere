@@ -1,7 +1,6 @@
 package com.sysadminanywhere.views.management.groups;
 
 import com.sysadminanywhere.control.MenuControl;
-import com.sysadminanywhere.control.MobileFiltersToggle;
 import com.sysadminanywhere.domain.MenuHelper;
 import com.sysadminanywhere.common.directory.model.GroupEntry;
 import com.sysadminanywhere.common.directory.dto.BulkOperationResult;
@@ -14,34 +13,31 @@ import com.vaadin.flow.component.combobox.ComboBox;
 import com.vaadin.flow.component.dependency.Uses;
 import com.vaadin.flow.component.dialog.Dialog;
 import com.vaadin.flow.component.grid.Grid;
-import com.vaadin.flow.component.grid.GridVariant;
 import com.vaadin.flow.component.html.Div;
 import com.vaadin.flow.component.html.Paragraph;
 import com.vaadin.flow.component.html.Span;
 import com.vaadin.flow.component.icon.Icon;
-import com.vaadin.flow.component.icon.SvgIcon;
 import com.vaadin.flow.component.menubar.MenuBar;
 import com.vaadin.flow.component.notification.Notification;
 import com.vaadin.flow.component.notification.NotificationVariant;
-import com.vaadin.flow.component.orderedlayout.FlexComponent;
-import com.vaadin.flow.component.orderedlayout.HorizontalLayout;
-import com.vaadin.flow.component.orderedlayout.VerticalLayout;
-import com.vaadin.flow.component.textfield.TextField;
 import com.vaadin.flow.component.upload.Upload;
-import com.vaadin.flow.data.renderer.ComponentRenderer;
 import com.vaadin.flow.router.HasDynamicTitle;
 import com.vaadin.flow.router.Route;
+import com.sysadminanywhere.security.AuthenticatedUser;
+import com.sysadminanywhere.service.DirectoryBrowseService;
+import com.sysadminanywhere.views.management.CatalogListController;
+import com.sysadminanywhere.views.management.DirectoryList;
 import com.vaadin.flow.spring.data.VaadinSpringDataHelpers;
-import com.vaadin.flow.theme.lumo.LumoUtility;
 import jakarta.annotation.security.RolesAllowed;
 import org.springframework.context.MessageSource;
 import org.springframework.data.domain.PageRequest;
 
 @RolesAllowed({"ADMIN", "READER"})
-@Route(value = "management/groups")
+@Route(GroupsView.ROUTE)
 @Uses(Icon.class)
 @Uses(Upload.class)
 public class GroupsView extends Div implements MenuControl, HasDynamicTitle {
+    public static final String ROUTE = "management/groups";
 
     private final Span directoryError = new Span();
     private Grid<GroupEntry> grid;
@@ -50,22 +46,31 @@ public class GroupsView extends Div implements MenuControl, HasDynamicTitle {
     private final GroupsService groupsService;
     private final MessageSource messageSource;
     private final LocaleService localeService;
+    private final DirectoryBrowseService browsing;
+    private final CatalogListController catalog;
 
-    public GroupsView(GroupsService groupsService, MessageSource messageSource, LocaleService localeService) {
+    public GroupsView(GroupsService groupsService, MessageSource messageSource, LocaleService localeService,
+                      AuthenticatedUser authenticatedUser, DirectoryBrowseService browsing) {
         this.groupsService = groupsService;
         this.messageSource = messageSource;
         this.localeService = localeService;
+        this.browsing = browsing;
 
         setSizeFull();
         addClassNames("gridwith-filters-view");
 
+        if (browsing.catalog() != null) {
+            catalog = new CatalogListController(true, browsing.catalog(), authenticatedUser, messageSource, localeService);
+            filters = null;
+            add(catalog.list());
+            return;
+        }
+        catalog = null;
         filters = new Filters(() -> refreshGrid(), groupsService, messageSource, localeService);
         directoryError.setText(getMessage("directory.unavailable"));
         directoryError.addClassName("directory-load-error");
         directoryError.setVisible(false);
-        VerticalLayout layout = new VerticalLayout(createMobileFilters(), filters, directoryError, createGrid());
-        layout.setSizeFull();
-        add(layout);
+        add(new DirectoryList(getMessage("common.filters"), filters, directoryError, createGrid()));
     }
 
     private String getMessage(String key) {
@@ -76,12 +81,9 @@ public class GroupsView extends Div implements MenuControl, HasDynamicTitle {
         return messageSource.getMessage(key, arguments, localeService.getCurrentLocale());
     }
 
-    private MobileFiltersToggle createMobileFilters() {
-        return new MobileFiltersToggle(getMessage("common.filters"), filters);
-    }
-
     @Override
     public MenuBar getMenu() {
+        if (catalog != null) return catalog.menu();
         MenuBar menuBar = new MenuBar();
 
         MenuHelper.createIconItem(menuBar,"/icons/refresh.svg", getMessage("common.refresh"), menuItemClickEvent -> {
@@ -103,50 +105,33 @@ public class GroupsView extends Div implements MenuControl, HasDynamicTitle {
         return new AddGroupDialog(groupsService, messageSource, localeService, onSearch);
     }
 
-    public static class Filters extends Div {
+    public static class Filters extends DirectoryList.Filters {
 
         private final GroupsService groupsService;
         private final MessageSource messageSource;
         private final LocaleService localeService;
 
-        private final TextField cn;
         private final ComboBox<String> availability;
 
         public Filters(Runnable onSearch, GroupsService groupsService, MessageSource messageSource, LocaleService localeService) {
+            super(messageSource.getMessage("common.cn", null, localeService.getCurrentLocale()),
+                    messageSource.getMessage("common.reset", null, localeService.getCurrentLocale()),
+                    messageSource.getMessage("common.search", null, localeService.getCurrentLocale()), onSearch);
             this.groupsService = groupsService;
             this.messageSource = messageSource;
             this.localeService = localeService;
 
-            this.cn = new TextField(getMessage("common.cn"));
             this.availability = new ComboBox<>(getMessage("common.filters"));
-
-            setWidthFull();
-            addClassName("filter-layout");
-            addClassNames(LumoUtility.Padding.Horizontal.LARGE, LumoUtility.Padding.Vertical.MEDIUM,
-                    LumoUtility.BoxSizing.BORDER);
-            //cn.setPlaceholder("First or last name");
-
-            // Action buttons
-            Button resetBtn = new Button(getMessage("common.reset"));
-            resetBtn.addThemeVariants(ButtonVariant.LUMO_TERTIARY);
-            resetBtn.addClickListener(e -> {
-                cn.clear();
-                availability.setValue(getMessage("common.all"));
-                setAiFilter(null);
-                onSearch.run();
-            });
-            Button searchBtn = new Button(getMessage("common.search"));
-            searchBtn.addThemeVariants(ButtonVariant.LUMO_PRIMARY);
-            searchBtn.addClickListener(e -> onSearch.run());
-
-            Div actions = new Div(resetBtn, searchBtn);
-            actions.addClassName(LumoUtility.Gap.SMALL);
-            actions.addClassName("actions");
-
             availability.setItems(getMessage("common.all"), getMessage("groups_view.global_security"), getMessage("groups_view.global_distribution"), getMessage("groups_view.domain_security"), getMessage("groups_view.domain_distribution"), getMessage("groups_view.universal_security"), getMessage("groups_view.universal_distribution"), getMessage("groups_view.built_in"));
             availability.setValue(getMessage("common.all"));
 
-            add(cn, availability, actions);
+            addFilter(availability);
+        }
+
+        @Override
+        protected void resetAdditionalFilters() {
+            availability.setValue(getMessage("common.all"));
+            setAiFilter(null);
         }
 
         private String aiFilter;
@@ -197,22 +182,7 @@ public class GroupsView extends Div implements MenuControl, HasDynamicTitle {
         grid = new Grid<>(GroupEntry.class, false);
         grid.setSelectionMode(com.sysadminanywhere.security.UiAuthorization.isAdmin()
                 ? Grid.SelectionMode.MULTI : Grid.SelectionMode.NONE);
-        grid.addThemeVariants(GridVariant.LUMO_ROW_STRIPES);
-
-        grid.addColumn(new ComponentRenderer<>(group -> {
-            HorizontalLayout layout = new HorizontalLayout();
-            layout.setAlignItems(FlexComponent.Alignment.CENTER);
-
-            SvgIcon icon = new SvgIcon("icons/group.svg");
-            icon.setColor("grey");
-
-            Span text = new Span(group.getCn());
-
-            layout.add(icon, text);
-            layout.setSpacing(true);
-            return layout;
-        })).setHeader(getMessage("common.cn")).setAutoWidth(true);
-
+        DirectoryList.configureGrid(grid, true, getMessage("common.cn"), GroupEntry::getCn, group -> false);
         grid.addColumn("description").setHeader(getMessage("common.description")).setAutoWidth(true);
 
         grid.addItemClickListener(item -> {
@@ -222,9 +192,9 @@ public class GroupsView extends Div implements MenuControl, HasDynamicTitle {
 
         grid.setItems(query -> {
             try {
-                var page = groupsService.getAllOrThrow(
-                PageRequest.of(query.getPage(), query.getPageSize(), VaadinSpringDataHelpers.toSpringDataSort(query)),
-                filters.getFilters(), "cn", "description", "distinguishedName");
+                var page = browsing.activeDirectory().groups(
+                        PageRequest.of(query.getPage(), query.getPageSize(), VaadinSpringDataHelpers.toSpringDataSort(query)),
+                        filters.getFilters());
                 directoryError.setVisible(false);
                 return page.stream();
             } catch (RuntimeException exception) {
@@ -233,8 +203,6 @@ public class GroupsView extends Div implements MenuControl, HasDynamicTitle {
                 return java.util.stream.Stream.empty();
             }
         });
-        grid.addThemeVariants(GridVariant.LUMO_NO_BORDER);
-        grid.addClassNames(LumoUtility.Border.TOP, LumoUtility.BorderColor.CONTRAST_10);
 
         return grid;
     }

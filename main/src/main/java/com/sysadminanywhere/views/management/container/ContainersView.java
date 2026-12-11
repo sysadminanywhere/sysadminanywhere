@@ -291,6 +291,7 @@ public class ContainersView extends Div implements MenuControl, HasDynamicTitle 
             try {
                 if (!current.equals(description.getValue())) {
                     ldapService.updateOrganizationalUnitDescription(dn, description.getValue());
+                    reloadTree();
                 }
                 dialog.close();
             } catch (RestClientException exception) {

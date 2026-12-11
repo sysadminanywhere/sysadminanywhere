@@ -13,14 +13,13 @@ import com.sysadminanywhere.common.directory.dto.OpenLdapPasswordPolicyDto;
 import com.sysadminanywhere.common.directory.dto.OpenLdapUserDto;
 import com.sysadminanywhere.security.AuthenticatedUser;
 import com.sysadminanywhere.security.UiAuthorization;
+import com.sysadminanywhere.service.DirectoryBrowseService.LdapCatalog;
 import com.sysadminanywhere.service.LocaleService;
-import com.vaadin.flow.component.Key;
 import com.vaadin.flow.component.button.Button;
 import com.vaadin.flow.component.checkbox.Checkbox;
 import com.vaadin.flow.component.confirmdialog.ConfirmDialog;
 import com.vaadin.flow.component.dialog.Dialog;
 import com.vaadin.flow.component.grid.Grid;
-import com.vaadin.flow.component.html.H3;
 import com.vaadin.flow.component.html.Span;
 import com.vaadin.flow.component.notification.Notification;
 import com.vaadin.flow.component.orderedlayout.HorizontalLayout;
@@ -36,228 +35,149 @@ import com.vaadin.flow.component.AbstractField;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.function.Consumer;
-import com.vaadin.flow.router.HasDynamicTitle;
 import org.springframework.context.MessageSource;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClientException;
 
-abstract class LdapCatalogView extends VerticalLayout implements HasDynamicTitle {
+final class LdapDirectoryActions extends VerticalLayout {
     private final LdapCatalogClient directory;
     private final boolean freeIpa;
     private final boolean canModify;
+    private final boolean groupTab;
     private final String provider;
     private final MessageSource messages;
     private final LocaleService locale;
-    private final Tab users;
-    private final Tab groups;
-    private final Tabs tabs;
-    private final TextField query = new TextField();
-    private final Grid<DirectorySearchResult.Entry> entries = new Grid<>();
-    private final Grid<String> members = new Grid<>();
-    private final VerticalLayout memberPanel = new VerticalLayout();
-    private final H3 memberTitle = new H3();
-    private final Span status = new Span();
-    private final Span memberStatus = new Span();
-    private final Grid.Column<DirectorySearchResult.Entry> displayName;
-    private final Grid.Column<DirectorySearchResult.Entry> detail;
-    private final Grid.Column<DirectorySearchResult.Entry> accountStatus;
-    private final HorizontalLayout accountActions;
-    private final Button disableAccount;
-    private final Button enableAccount;
-    private final Button removeMember;
+    private final Grid<DirectorySearchResult.Entry> entries;
+    private final Grid<DirectorySearchResult.Entry> members;
+    private final Runnable refresh;
+    private final Runnable resetSearch;
+    private final Consumer<DirectorySearchResult.Entry> reloadMembers;
     private OpenLdapCapabilities openLdapCapabilities;
 
-    LdapCatalogView(LdapCatalogClient directory, MessageSource messages, LocaleService locale,
-                    AuthenticatedUser authenticatedUser, boolean freeIpa) {
-        this.directory = directory;
+    LdapDirectoryActions(LdapCatalog catalog, boolean groupTab, Grid<DirectorySearchResult.Entry> entries,
+                         Grid<DirectorySearchResult.Entry> members, VerticalLayout membership, Runnable refresh,
+                         Runnable resetSearch,
+                         Consumer<DirectorySearchResult.Entry> reloadMembers, AuthenticatedUser user,
+                         MessageSource messages, LocaleService locale) {
+        this.directory = catalog.client();
+        this.provider = catalog.provider();
+        this.freeIpa = provider.equals("freeipa");
+        this.groupTab = groupTab;
+        this.entries = entries;
+        this.members = members;
+        this.refresh = refresh;
+        this.resetSearch = resetSearch;
+        this.reloadMembers = reloadMembers;
         this.messages = messages;
         this.locale = locale;
-        this.freeIpa = freeIpa;
-        this.canModify = freeIpa && UiAuthorization.isAdmin();
-        this.provider = freeIpa ? "freeipa" : "openldap";
 
-        users = new Tab(text("main_layout.users"));
-        groups = new Tab(text("main_layout.groups"));
-        tabs = new Tabs(users, groups);
-
-        query.setLabel(text("freeipa.search"));
-        query.setClearButtonVisible(true);
-        query.setMaxLength(256);
-        Button search = new Button(text("freeipa.search"), event -> search());
-        search.addClickShortcut(Key.ENTER);
-        HorizontalLayout searchBar = new HorizontalLayout(query, search);
-        searchBar.setAlignItems(Alignment.END);
-        searchBar.setFlexGrow(1, query);
-        searchBar.setWidthFull();
-
-        entries.addColumn(DirectorySearchResult.Entry::name).setHeader(text("freeipa.name"));
-        displayName = entries.addColumn(DirectorySearchResult.Entry::displayName)
-                .setHeader(text("freeipa.display_name"));
-        detail = entries.addColumn(DirectorySearchResult.Entry::detail);
-        accountStatus = freeIpa ? entries.addColumn(this::accountStatus).setHeader(text("freeipa.account_status")) : null;
-        entries.setHeight("22rem");
-        enableAccount = new Button(text("freeipa.enable"), event -> changeAccount(false));
-        disableAccount = new Button(text("freeipa.disable"), event -> changeAccount(true));
-        accountActions = new HorizontalLayout(enableAccount, disableAccount);
-        accountActions.setVisible(false);
-        entries.asSingleSelect().addValueChangeListener(event -> selectionChanged(event.getValue()));
-
-        members.addColumn(value -> value).setHeader(text(freeIpa ? "freeipa.member_dn" : "openldap.member"));
-        members.setHeight("16rem");
-        memberPanel.setPadding(false);
-        memberPanel.setWidthFull();
-        memberPanel.add(memberTitle, memberStatus, members);
-        if (!freeIpa) {
-            memberPanel.add(new Button(text("openldap.effective_members"), event -> openEffectiveMembers()));
-        }
-        Button addMember = new Button(text("freeipa.add_member"), event -> addMember());
-        removeMember = new Button(text("freeipa.remove_member"), event -> removeMember());
-        removeMember.setVisible(false);
-        if (UiAuthorization.isAdmin()) {
-            members.asSingleSelect().addValueChangeListener(event -> removeMember.setVisible(event.getValue() != null));
-            memberPanel.add(new HorizontalLayout(addMember, removeMember));
-        }
-        memberPanel.setVisible(false);
-
-        status.getElement().setAttribute("role", "status");
-        memberStatus.getElement().setAttribute("role", "status");
-        Button signOut = new Button(text("freeipa.sign_out"), event -> authenticatedUser.logout());
-        HorizontalLayout heading = new HorizontalLayout(tabs, signOut);
-        if (!freeIpa) {
-            heading.addComponentAtIndex(1, new Button(text("openldap.schema"), event -> openSchema()));
-            Button browseOu = new Button(text("openldap.browse_ou"), event -> {
-                if (openLdapCapabilities != null && openLdapCapabilities.organizationalUnitBaseDn() != null) {
-                    openOrganizationalUnits(openLdapCapabilities.organizationalUnitBaseDn());
-                }
-            });
-            browseOu.setVisible(false);
-            addAttachListener(event -> configureOpenLdapOuButton(browseOu));
-            heading.addComponentAtIndex(2, browseOu);
-            heading.addComponentAtIndex(3, new Button(text("openldap.password_change"), event ->
-                    openOpenLdapPasswordDialog(null, authenticatedUser::logout)));
-        }
-        heading.setWidthFull();
-        heading.setJustifyContentMode(JustifyContentMode.BETWEEN);
-        tabs.addSelectedChangeListener(event -> {
-            query.clear();
-            search(event.getSelectedTab() == groups);
-        });
-
-        add(heading, searchBar, status, entries);
+        setPadding(false);
+        var tools = new HorizontalLayout();
+        var actions = new HorizontalLayout();
+        tools.setWrap(true);
+        actions.setWrap(true);
+        boolean admin = UiAuthorization.isAdmin();
+        canModify = freeIpa && admin;
         if (freeIpa) {
-            var details = new Button(text("freeipa.entry_details"), event -> openFreeIpaDetails());
-            details.setVisible(false);
-            entries.asSingleSelect().addValueChangeListener(event -> details.setVisible(event.getValue() != null));
-            add(details);
+            actions.add(new Button(text("freeipa.entry_details"), event -> openFreeIpaDetails()));
+            if (admin) configureFreeIpaActions(tools, actions);
+        } else {
+            if (!groupTab) {
+                tools.add(new Button(text("openldap.schema"), event -> openSchema()));
+                Button browseOu = new Button(text("openldap.browse_ou"), event -> {
+                    if (openLdapCapabilities != null && openLdapCapabilities.organizationalUnitBaseDn() != null) {
+                        openOrganizationalUnits(openLdapCapabilities.organizationalUnitBaseDn());
+                    }
+                });
+                browseOu.setVisible(false);
+                addAttachListener(event -> configureOpenLdapOuButton(browseOu));
+                tools.add(browseOu, new Button(text("openldap.password_change"), event ->
+                        openOpenLdapPasswordDialog(null, user::logout)));
+            }
+            if (admin) configureOpenLdapActions(tools, actions);
+            if (!groupTab) {
+                actions.add(new Button(text("openldap.password_policy"), event ->
+                        openOpenLdapPasswordPolicy(entries.asSingleSelect().getValue().name())));
+            }
         }
-        if (canModify) {
-            add(new HorizontalLayout(new Button(text("freeipa.policies"), event ->
-                    new FreeIpaPasswordPoliciesDialog(directory, this::text).open()),
+        if (tools.getComponentCount() != 0) add(tools);
+        if (actions.getComponentCount() != 0) {
+            actions.setVisible(false);
+            entries.asSingleSelect().addValueChangeListener(event -> actions.setVisible(event.getValue() != null));
+            add(actions);
+        }
+        if (groupTab) configureMembership(membership, admin);
+    }
+
+    private void configureFreeIpaActions(HorizontalLayout tools, HorizontalLayout actions) {
+        tools.add(new Button(text("freeipa.create"), event -> editEntry(null)));
+        if (!groupTab) {
+            tools.add(new Button(text("freeipa.restore_user"), event -> restoreFreeIpaUser()),
+                    new Button(text("freeipa.policies"), event -> new FreeIpaPasswordPoliciesDialog(directory, this::text).open()),
                     new Button(text("freeipa.hbac"), event -> new FreeIpaHbacDialog(directory, this::text).open()),
-                    new Button(text("freeipa.sudo"), event -> new FreeIpaSudoDialog(directory, this::text).open())));
-            var restore = new Button(text("freeipa.restore_user"), event -> restoreFreeIpaUser());
-            tabs.addSelectedChangeListener(event -> restore.setVisible(tabs.getSelectedTab() == users));
-            add(new HorizontalLayout(new Button(text("freeipa.create"), event -> editEntry(null)), restore),
-                    accountActions);
-            Button edit = new Button(text("freeipa.edit"), event -> editEntry(entries.asSingleSelect().getValue()));
-            Button delete = new Button(text("freeipa.delete"), event -> deleteEntry());
-            Button reset = new Button(text("freeipa.password"), event -> resetPassword());
-            var preserve = new Button(text("freeipa.preserve_user"), event -> {
-                var account = entries.asSingleSelect().getValue();
-                if (account == null) return;
-                confirm("freeipa.preserve_user", text("freeipa.confirm_preserve_user", account.name()),
-                        () -> update(() -> directory.preserveFreeIpaUser(account.name()), this::search));
-            });
-            var selectedActions = new HorizontalLayout(edit, delete, preserve, reset);
-            selectedActions.setVisible(false);
-            entries.asSingleSelect().addValueChangeListener(event -> {
-                selectedActions.setVisible(event.getValue() != null);
-                preserve.setVisible(tabs.getSelectedTab() == users);
-                reset.setVisible(tabs.getSelectedTab() == users);
-            });
-            add(selectedActions);
+                    new Button(text("freeipa.sudo"), event -> new FreeIpaSudoDialog(directory, this::text).open()));
         }
-        if (!freeIpa && UiAuthorization.isAdmin()) {
-            Button createGroup = new Button(text("openldap.create_group"), event -> createOpenLdapGroup());
-            Button createUser = new Button(text("openldap.create_user"), event -> createOpenLdapUser());
-            createGroup.setVisible(false);
-            tabs.addSelectedChangeListener(event -> {
-                createGroup.setVisible(event.getSelectedTab() == groups);
-                createUser.setVisible(event.getSelectedTab() == users);
-            });
-            Button editGroup = new Button(text("openldap.edit_description"), event -> {
+        actions.add(new Button(text("freeipa.edit"), event -> editEntry(entries.asSingleSelect().getValue())),
+                new Button(text("freeipa.delete"), event -> deleteEntry()));
+        if (groupTab) return;
+
+        Button enable = new Button(text("freeipa.enable"), event -> changeAccount(false));
+        Button disable = new Button(text("freeipa.disable"), event -> changeAccount(true));
+        entries.asSingleSelect().addValueChangeListener(event -> {
+            boolean disabled = event.getValue() != null && Boolean.TRUE.equals(event.getValue().disabled());
+            enable.setVisible(disabled);
+            disable.setVisible(!disabled);
+        });
+        actions.add(enable, disable, new Button(text("freeipa.password"), event -> resetPassword()),
+                new Button(text("freeipa.preserve_user"), event -> {
+                    var account = entries.asSingleSelect().getValue();
+                    if (account == null) return;
+                    confirm("freeipa.preserve_user", text("freeipa.confirm_preserve_user", account.name()),
+                            () -> update(() -> directory.preserveFreeIpaUser(account.name()), refresh));
+                }));
+    }
+
+    private void configureOpenLdapActions(HorizontalLayout tools, HorizontalLayout actions) {
+        if (groupTab) {
+            tools.add(new Button(text("openldap.create_group"), event -> createOpenLdapGroup()));
+            actions.add(new Button(text("openldap.edit_description"), event -> {
                 var group = entries.asSingleSelect().getValue();
-                if (group == null) return;
-                editOpenLdapDescription(group.detail(), description -> directory.updateOpenLdapGroupDescription(
-                        group.name(), description), () -> search(true));
-            });
-            editGroup.setVisible(false);
-            entries.asSingleSelect().addValueChangeListener(event ->
-                    editGroup.setVisible(tabs.getSelectedTab() == groups && event.getValue() != null));
-            Button editUser = new Button(text("openldap.edit_user"), event -> {
-                var user = entries.asSingleSelect().getValue();
-                if (user != null) editOpenLdapUser(user.name());
-            });
-            editUser.setVisible(false);
-            entries.asSingleSelect().addValueChangeListener(event ->
-                    editUser.setVisible(tabs.getSelectedTab() == users && event.getValue() != null));
-            Button resetPassword = new Button(text("openldap.password_reset"), event -> {
-                var user = entries.asSingleSelect().getValue();
-                if (user != null) openOpenLdapPasswordDialog(user.name(), () -> {});
-            });
-            resetPassword.setVisible(false);
-            entries.asSingleSelect().addValueChangeListener(event ->
-                    resetPassword.setVisible(tabs.getSelectedTab() == users && event.getValue() != null));
-            Button renameGroup = new Button(text("openldap.rename_group"), event -> {
-                var group = entries.asSingleSelect().getValue();
-                if (group != null) renameOpenLdapGroup(group.name());
-            });
-            Button deleteGroup = new Button(text("openldap.delete_group"), event -> {
-                var group = entries.asSingleSelect().getValue();
-                if (group == null) return;
-                confirm("openldap.delete_group", text("openldap.delete_group_confirm", group.name()),
-                        () -> update(() -> directory.deleteOpenLdapGroup(group.name()), () -> search(true),
-                                "openldap.group_change_conflict", Notification::show));
-            });
-            renameGroup.setVisible(false);
-            deleteGroup.setVisible(false);
-            entries.asSingleSelect().addValueChangeListener(event -> {
-                boolean groupSelected = tabs.getSelectedTab() == groups && event.getValue() != null;
-                renameGroup.setVisible(groupSelected);
-                deleteGroup.setVisible(groupSelected);
-            });
-            Button renameUser = new Button(text("openldap.rename_user"), event -> {
-                var user = entries.asSingleSelect().getValue();
-                if (user != null) renameOpenLdapUser(user.name());
-            });
-            Button deleteUser = new Button(text("openldap.delete_user"), event -> {
-                var user = entries.asSingleSelect().getValue();
-                if (user == null) return;
-                confirm("openldap.delete_user", text("openldap.delete_user_confirm", user.name()),
-                        () -> update(() -> directory.deleteOpenLdapUser(user.name()), () -> search(false)));
-            });
-            renameUser.setVisible(false);
-            deleteUser.setVisible(false);
-            entries.asSingleSelect().addValueChangeListener(event -> {
-                boolean userSelected = tabs.getSelectedTab() == users && event.getValue() != null;
-                renameUser.setVisible(userSelected);
-                deleteUser.setVisible(userSelected);
-            });
-            add(new HorizontalLayout(createGroup, createUser, editGroup, renameGroup, deleteGroup,
-                    editUser, renameUser, resetPassword, deleteUser));
+                if (group != null) editOpenLdapDescription(group.detail(), description ->
+                        directory.updateOpenLdapGroupDescription(group.name(), description), refresh);
+            }), new Button(text("openldap.rename_group"), event ->
+                    renameOpenLdapGroup(entries.asSingleSelect().getValue().name())),
+                    new Button(text("openldap.delete_group"), event -> {
+                        var group = entries.asSingleSelect().getValue();
+                        if (group == null) return;
+                        confirm("openldap.delete_group", text("openldap.delete_group_confirm", group.name()),
+                                () -> update(() -> directory.deleteOpenLdapGroup(group.name()), refresh,
+                                        "openldap.group_change_conflict", Notification::show));
+                    }));
+            return;
         }
-        if (!freeIpa) {
-            Button policy = new Button(text("openldap.password_policy"), event -> {
-                var user = entries.asSingleSelect().getValue();
-                if (user != null) openOpenLdapPasswordPolicy(user.name());
-            });
-            policy.setVisible(false);
-            entries.asSingleSelect().addValueChangeListener(event ->
-                    policy.setVisible(tabs.getSelectedTab() == users && event.getValue() != null));
-            add(policy);
+        tools.add(new Button(text("openldap.create_user"), event -> createOpenLdapUser()));
+        actions.add(new Button(text("openldap.edit_user"), event ->
+                editOpenLdapUser(entries.asSingleSelect().getValue().name())),
+                new Button(text("openldap.rename_user"), event ->
+                        renameOpenLdapUser(entries.asSingleSelect().getValue().name())),
+                new Button(text("openldap.password_reset"), event ->
+                        openOpenLdapPasswordDialog(entries.asSingleSelect().getValue().name(), () -> {})),
+                new Button(text("openldap.delete_user"), event -> {
+                    var user = entries.asSingleSelect().getValue();
+                    if (user == null) return;
+                    confirm("openldap.delete_user", text("openldap.delete_user_confirm", user.name()),
+                            () -> update(() -> directory.deleteOpenLdapUser(user.name()), refresh));
+                }));
+    }
+
+    private void configureMembership(VerticalLayout membership, boolean admin) {
+        if (!freeIpa) membership.add(new Button(text("openldap.effective_members"), event -> openEffectiveMembers()));
+        if (admin) {
+            Button remove = new Button(text("freeipa.remove_member"), event -> removeMember());
+            remove.setVisible(false);
+            members.asSingleSelect().addValueChangeListener(event -> remove.setVisible(event.getValue() != null));
+            membership.add(new HorizontalLayout(new Button(text("freeipa.add_member"), event -> addMember()), remove));
         }
-        add(memberPanel);
-        addAttachListener(event -> search());
     }
 
     private void configureOpenLdapOuButton(Button button) {
@@ -551,7 +471,7 @@ abstract class LdapCatalogView extends VerticalLayout implements HasDynamicTitle
 
     private void openFreeIpaDetails() {
         var entry = entries.asSingleSelect().getValue();
-        if (entry != null) openFreeIpaDetails(entry, tabs.getSelectedTab() == groups);
+        if (entry != null) openFreeIpaDetails(entry, groupTab);
     }
 
     private void openFreeIpaDetails(DirectorySearchResult.Entry entry, boolean group) {
@@ -616,8 +536,7 @@ abstract class LdapCatalogView extends VerticalLayout implements HasDynamicTitle
             if (name.isInvalid()) return;
             update(() -> directory.renameOpenLdapUser(login, new OpenLdapUserDto.Rename(name.getValue())), () -> {
                 dialog.close();
-                query.clear();
-                search(false);
+                resetSearch.run();
             });
         });
         dialog.getFooter().add(new Button(text("freeipa.cancel"), event -> dialog.close()), save);
@@ -650,7 +569,7 @@ abstract class LdapCatalogView extends VerticalLayout implements HasDynamicTitle
                     posix ? null : detail.getValue(), posix ? detail.getValue() : null);
             update(() -> directory.updateOpenLdapUserAttributes(login, attributes), () -> {
                 dialog.close();
-                search(false);
+                refresh.run();
             });
         });
         dialog.getFooter().add(new Button(text("freeipa.cancel"), event -> dialog.close()), save);
@@ -700,8 +619,7 @@ abstract class LdapCatalogView extends VerticalLayout implements HasDynamicTitle
                     posix ? uid.getValue() : null, posix ? gid.getValue() : null, posix ? home.getValue() : null);
             update(() -> directory.createOpenLdapUser(user), () -> {
                 dialog.close();
-                query.clear();
-                search(false);
+                resetSearch.run();
             });
         });
         dialog.getFooter().add(new Button(text("freeipa.cancel"), event -> dialog.close()), save);
@@ -726,8 +644,7 @@ abstract class LdapCatalogView extends VerticalLayout implements HasDynamicTitle
             if (name.isInvalid()) return;
             update(() -> directory.renameOpenLdapGroup(currentName, new OpenLdapGroupDto.Rename(name.getValue())), () -> {
                 dialog.close();
-                query.clear();
-                search(true);
+                resetSearch.run();
             }, "openldap.group_change_conflict", Notification::show);
         });
         dialog.getFooter().add(new Button(text("freeipa.cancel"), event -> dialog.close()), save);
@@ -768,8 +685,7 @@ abstract class LdapCatalogView extends VerticalLayout implements HasDynamicTitle
                     member.getValue().isBlank() ? null : member.getValue());
             update(() -> directory.createOpenLdapGroup(group), () -> {
                 dialog.close();
-                query.clear();
-                search(true);
+                resetSearch.run();
             });
         });
         dialog.getFooter().add(new Button(text("freeipa.cancel"), event -> dialog.close()), save);
@@ -811,49 +727,6 @@ abstract class LdapCatalogView extends VerticalLayout implements HasDynamicTitle
         dialog.open();
     }
 
-    private void search() {
-        search(tabs.getSelectedTab() == groups);
-    }
-
-    private void search(boolean groupTab) {
-        entries.deselectAll();
-        entries.setItems();
-        memberPanel.setVisible(false);
-        displayName.setVisible(!groupTab);
-        if (accountStatus != null) accountStatus.setVisible(!groupTab);
-        detail.setHeader(text(groupTab ? "freeipa.description" : "freeipa.email"));
-
-        try {
-            DirectorySearchResult result = groupTab ? directory.groups(provider, query.getValue())
-                    : directory.users(provider, query.getValue());
-            entries.setItems(result.entries());
-            if (result.limitReached()) {
-                status.setText(text("freeipa.limit"));
-            } else if (result.entries().isEmpty()) {
-                status.setText(text("freeipa.no_results"));
-            } else {
-                status.setText(groupTab ? text("freeipa.select_group") : "");
-            }
-        } catch (RestClientException exception) {
-            status.setText(text(provider + ".read_error"));
-        }
-    }
-
-    private String accountStatus(DirectorySearchResult.Entry account) {
-        return text(Boolean.TRUE.equals(account.disabled()) ? "freeipa.disabled" : "freeipa.enabled");
-    }
-
-    private void selectionChanged(DirectorySearchResult.Entry entry) {
-        boolean userSelected = canModify && tabs.getSelectedTab() == users && entry != null;
-        accountActions.setVisible(userSelected);
-        if (userSelected) {
-            boolean disabled = Boolean.TRUE.equals(entry.disabled());
-            enableAccount.setVisible(disabled);
-            disableAccount.setVisible(!disabled);
-        }
-        showMembers(entry);
-    }
-
     private void openEffectiveMembers() {
         var group = entries.asSingleSelect().getValue();
         if (group == null) return;
@@ -876,25 +749,8 @@ abstract class LdapCatalogView extends VerticalLayout implements HasDynamicTitle
         dialog.open();
     }
 
-    private void showMembers(DirectorySearchResult.Entry group) {
-        boolean show = tabs.getSelectedTab() == groups && group != null;
-        memberPanel.setVisible(show);
-        if (!show) return;
-
-        memberTitle.setText(text("freeipa.members", group.name()));
-        members.deselectAll();
-        members.setItems();
-        try {
-            var result = directory.members(provider, group.name());
-            members.setItems(result);
-            memberStatus.setText(result.isEmpty() ? text("freeipa.no_members") : "");
-        } catch (RestClientException exception) {
-            memberStatus.setText(text(provider + ".read_error"));
-        }
-    }
-
     private void editEntry(DirectorySearchResult.Entry entry) {
-        if (tabs.getSelectedTab() == groups) {
+        if (groupTab) {
             editFreeIpaGroup(entry);
             return;
         }
@@ -970,7 +826,7 @@ abstract class LdapCatalogView extends VerticalLayout implements HasDynamicTitle
                         else directory.updateGroup(entry.name(), settings);
                     }, () -> {
                         dialog.close();
-                        search(true);
+                        refresh.run();
                     });
                 }));
         dialog.open();
@@ -1019,9 +875,9 @@ abstract class LdapCatalogView extends VerticalLayout implements HasDynamicTitle
     private void deleteEntry() {
         var entry = entries.asSingleSelect().getValue();
         if (entry == null) return;
-        String collection = tabs.getSelectedTab() == groups ? "groups" : "users";
+        String collection = groupTab ? "groups" : "users";
         confirm("freeipa.delete", text("freeipa.confirm_delete", entry.name()),
-                () -> update(() -> directory.delete(collection, entry.name()), this::search));
+                () -> update(() -> directory.delete(collection, entry.name()), refresh));
     }
 
     private void editDialog(String action, Map<String, AbstractField<?, String>> fields,
@@ -1037,7 +893,7 @@ abstract class LdapCatalogView extends VerticalLayout implements HasDynamicTitle
                     fields.forEach((key, field) -> values.put(key, field.getValue()));
                     update(() -> save.accept(values), () -> {
                         dialog.close();
-                        search();
+                        refresh.run();
                     });
                 }));
         dialog.open();
@@ -1048,7 +904,7 @@ abstract class LdapCatalogView extends VerticalLayout implements HasDynamicTitle
         if (account == null) return;
         String action = disabled ? "freeipa.disable" : "freeipa.enable";
         confirm(action, text(disabled ? "freeipa.confirm_disable" : "freeipa.confirm_enable", account.name()),
-                () -> update(() -> directory.setDisabled(account.name(), disabled), this::search));
+                () -> update(() -> directory.setDisabled(account.name(), disabled), refresh));
     }
 
     private void addMember() {
@@ -1072,7 +928,7 @@ abstract class LdapCatalogView extends VerticalLayout implements HasDynamicTitle
                 else directory.changeOpenLdapGroupMember(group.name(), true, Map.of("member", member.getValue()));
             }, () -> {
                 dialog.close();
-                showMembers(group);
+                reloadMembers.accept(group);
             });
         });
         dialog.getFooter().add(cancel, add);
@@ -1081,13 +937,14 @@ abstract class LdapCatalogView extends VerticalLayout implements HasDynamicTitle
 
     private void removeMember() {
         var group = entries.asSingleSelect().getValue();
-        String memberDn = members.asSingleSelect().getValue();
+        var member = members.asSingleSelect().getValue();
+        String memberDn = member == null ? null : member.name();
         if (group == null || memberDn == null) return;
         confirm("freeipa.remove_member", text("freeipa.confirm_remove", memberDn, group.name()),
                 () -> update(() -> {
                       if (freeIpa) directory.removeMember(group.name(), memberDn);
                       else directory.changeOpenLdapGroupMember(group.name(), false, Map.of("member", memberDn));
-                  }, () -> showMembers(group)));
+                  }, () -> reloadMembers.accept(group)));
     }
 
     private void confirm(String action, String message, Runnable operation) {
@@ -1128,10 +985,5 @@ abstract class LdapCatalogView extends VerticalLayout implements HasDynamicTitle
 
     private String text(String key, Object... args) {
         return messages.getMessage(key, args, locale.getCurrentLocale());
-    }
-
-    @Override
-    public String getPageTitle() {
-        return freeIpa ? "FreeIPA" : "OpenLDAP";
     }
 }

@@ -2,6 +2,9 @@ package com.sysadminanywhere.views.domain;
 
 import com.sysadminanywhere.common.directory.dto.GroupPolicySecuritySettingsDto;
 import com.sysadminanywhere.common.directory.dto.GroupPolicyInheritanceReport;
+import com.sysadminanywhere.common.directory.dto.GroupPolicyInheritanceReport.LoopbackMode;
+import com.sysadminanywhere.common.directory.dto.GroupPolicyInheritanceReport.PolicySource;
+import com.vaadin.flow.component.combobox.ComboBox;
 
 import com.sysadminanywhere.client.directory.LdapServiceClient;
 import com.sysadminanywhere.common.directory.dto.EntryDto;
@@ -343,17 +346,48 @@ public class GroupPoliciesView extends VerticalLayout implements HasDynamicTitle
         TextField site = new TextField(message("inheritance_site"));
         site.setWidthFull();
         site.setClearButtonVisible(true);
+        TextField computer = new TextField(message("inheritance_computer"));
+        computer.setWidthFull();
+        computer.setClearButtonVisible(true);
+        TextField user = new TextField(message("inheritance_user"));
+        user.setWidthFull();
+        user.setClearButtonVisible(true);
+        ComboBox<LoopbackMode> loopback = new ComboBox<>(message("loopback_mode"));
+        loopback.setItems(LoopbackMode.NORMAL, LoopbackMode.MERGE, LoopbackMode.REPLACE);
+        loopback.setItemLabelGenerator(this::reportLoopbackMode);
+        loopback.setPlaceholder(message("loopback_automatic"));
+        loopback.setClearButtonVisible(true);
+        loopback.setEnabled(false);
+        Span loopbackStatus = new Span();
+        loopbackStatus.getElement().setAttribute("role", "status");
+        Span localStatus = new Span(message("report_local_observed"));
+        localStatus.setVisible(false);
         Span resultStatus = new Span();
         resultStatus.getElement().setAttribute("role", "status");
         Grid<GroupPolicyInheritanceReport.Row> inherited = new Grid<>();
-        inherited.addColumn(this::reportPolicyName).setHeader(message("name"));
-        inherited.addColumn(row -> row.link().targetDn()).setHeader(message("target"));
-        inherited.addColumn(row -> row.link().order()).setHeader(message("order")).setAutoWidth(true);
-        inherited.addColumn(row -> reportSection(row.link().enforced())).setHeader(message("enforced"));
-        inherited.addColumn(row -> reportSection(row.userEnabled())).setHeader(message("report_user_section"));
+        inherited.addColumn(this::reportPolicyName).setHeader(message("name")).setResizable(true);
+        var source = inherited.addColumn(row -> reportPolicySource(row.source()))
+                .setHeader(message("report_policy_source")).setWidth("9rem").setFlexGrow(0);
+        source.setVisible(false);
+        var applicability = inherited.addColumn(row -> reportApplicability(row.applicability()))
+                .setHeader(message("report_applicability")).setWidth("11rem").setFlexGrow(0);
+        applicability.setVisible(false);
+        var effective = inherited.addColumn(row -> reportEffectiveApply(row.effectiveApply()))
+                .setHeader(message("report_effective_apply")).setWidth("11rem").setFlexGrow(0);
+        effective.setVisible(false);
+        var computerApplicability = inherited.addColumn(row -> reportApplicability(row.computerApplicability()))
+                .setHeader(message("report_computer_applicability")).setWidth("11rem").setFlexGrow(0);
+        computerApplicability.setVisible(false);
+        var computerEffective = inherited.addColumn(row -> reportEffectiveApply(row.computerEffectiveApply()))
+                .setHeader(message("report_computer_effective_apply")).setWidth("11rem").setFlexGrow(0);
+        computerEffective.setVisible(false);
+        inherited.addColumn(row -> row.link() == null ? "" : row.link().targetDn()).setHeader(message("target"));
+        inherited.addColumn(row -> row.link() == null ? null : row.link().order()).setHeader(message("order")).setAutoWidth(true);
+        inherited.addColumn(row -> row.link() == null ? "" : reportSection(row.link().enforced())).setHeader(message("enforced"));
+        inherited.addColumn(row -> row.userEnabled() == null && row.link() == null ? "" : reportSection(row.userEnabled())).setHeader(message("report_user_section"));
         inherited.addColumn(row -> reportSection(row.computerEnabled())).setHeader(message("report_computer_section"));
-        inherited.addColumn(row -> reportWmiFilter(row.wmiFilter())).setHeader(message("report_wmi"));
-        inherited.addColumn(row -> reportApplyPermissions(row.applyPermissions()))
+        inherited.addColumn(row -> row.link() == null ? "" : reportWmiFilter(row.wmiFilter())).setHeader(message("report_wmi")).setResizable(true);
+        inherited.addColumn(row -> row.link() == null ? "" : reportApplyPermissions(row.applyPermissions()))
                 .setHeader(message("report_apply_permissions")).setResizable(true);
         inherited.setHeight("18rem");
         VerticalLayout inheritanceControls = new VerticalLayout();
@@ -362,12 +396,21 @@ public class GroupPoliciesView extends VerticalLayout implements HasDynamicTitle
             inheritanceControls.removeAll();
             inherited.setItems();
             resultStatus.setText("");
+            loopbackStatus.setText("");
+            source.setVisible(false);
+            localStatus.setVisible(false);
         };
         target.addValueChangeListener(event -> clearReport.run());
         site.addValueChangeListener(event -> clearReport.run());
+        loopback.addValueChangeListener(event -> clearReport.run());
+        Runnable updateLoopback = () -> {
+            loopback.setEnabled(!computer.getValue().isBlank() && !user.getValue().isBlank());
+            clearReport.run();
+        };
+        computer.addValueChangeListener(event -> updateLoopback.run());
+        user.addValueChangeListener(event -> updateLoopback.run());
         Button load = new Button(message("load"), event -> {
-            inherited.setItems();
-            inheritanceControls.removeAll();
+            clearReport.run();
             if (target.getValue().isBlank()) {
                 target.setInvalid(true);
                 return;
@@ -377,7 +420,19 @@ public class GroupPoliciesView extends VerticalLayout implements HasDynamicTitle
                 GroupPolicyTargetDto snapshot = directory.getGroupPolicyTarget(target.getValue().strip());
                 String siteDn = site.getValue().strip();
                 var report = directory.getGroupPolicyInheritanceReport(snapshot.targetDn(),
-                        siteDn.isEmpty() ? null : siteDn);
+                        siteDn.isEmpty() ? null : siteDn,
+                        computer.isEmpty() ? null : computer.getValue().strip(),
+                        user.isEmpty() ? null : user.getValue().strip(),
+                        loopback.isEnabled() ? loopback.getValue() : null);
+                source.setVisible(report.computerHost() != null);
+                localStatus.setVisible(report.computerHost() != null);
+                if (report.loopbackMode() != null) {
+                    loopbackStatus.setText(message("loopback_result", reportLoopbackMode(report.loopbackMode())));
+                }
+                effective.setVisible(report.userDn() != null);
+                applicability.setVisible(report.userDn() != null && report.computerHost() != null);
+                computerApplicability.setVisible(report.computerHost() != null);
+                computerEffective.setVisible(report.computerHost() != null);
                 inherited.setItems(report.rows());
                 if (!report.rows().isEmpty()) inheritanceControls.add(inheritanceDownload(report));
                 if (snapshot.supportsInheritance()) {
@@ -399,7 +454,7 @@ public class GroupPoliciesView extends VerticalLayout implements HasDynamicTitle
                 resultStatus.setText(message("links_error"));
             }
         });
-        dialog.add(new Span(message("inheritance_scope")), target, site, load, inheritanceControls, resultStatus, inherited);
+        dialog.add(new Span(message("inheritance_scope")), target, site, computer, user, new HorizontalLayout(loopback, load), loopbackStatus, localStatus, inheritanceControls, resultStatus, inherited);
         dialog.getFooter().add(new Button(message("close"), event -> dialog.close()));
         dialog.open();
         target.focus();
@@ -409,20 +464,34 @@ public class GroupPoliciesView extends VerticalLayout implements HasDynamicTitle
         var columns = List.of(message("inheritance_target"), message("report_site_dn"), message("name"), message("report_policy_dn"),
                 message("target"), message("order"), message("enforced"), message("report_user_section"),
                 message("report_computer_section"), message("user_version"), message("computer_version"), message("report_wmi"),
-                message("report_apply_permissions"));
+                message("report_apply_permissions"), message("inheritance_user"), message("report_effective_apply"),
+                message("inheritance_computer"), message("report_applicability"),
+                message("report_computer_effective_apply"), message("report_computer_applicability"),
+                message("loopback_mode"), message("report_policy_source"));
         return new Anchor(DownloadHandler.fromInputStream(event -> {
-            var rows = report.rows().stream().map(row -> List.of(report.targetDn(),
+            var rows = report.rows().stream().map(row -> {
+                var link = row.link();
+                return List.of(report.targetDn(),
                     java.util.Objects.toString(report.siteDn(), ""), reportPolicyName(row),
-                    row.link().policyDn(), row.link().targetDn(), Integer.toString(row.link().order()),
-                    reportSection(row.link().enforced()), reportSection(row.userEnabled()), reportSection(row.computerEnabled()),
+                    link == null ? "" : link.policyDn(), link == null ? "" : link.targetDn(),
+                    link == null ? "" : Integer.toString(link.order()),
+                    link == null ? "" : reportSection(link.enforced()),
+                    row.userEnabled() == null && link == null ? "" : reportSection(row.userEnabled()), reportSection(row.computerEnabled()),
                     java.util.Objects.toString(row.userVersion(), ""), java.util.Objects.toString(row.computerVersion(), ""),
-                    reportWmiFilter(row.wmiFilter()), reportApplyPermissions(row.applyPermissions()))).toList();
+                    link == null ? "" : reportWmiFilter(row.wmiFilter()),
+                    link == null ? "" : reportApplyPermissions(row.applyPermissions()),
+                    java.util.Objects.toString(report.userDn(), ""), reportEffectiveApply(row.effectiveApply()),
+                    java.util.Objects.toString(report.computerHost(), ""), reportApplicability(row.applicability()),
+                    reportEffectiveApply(row.computerEffectiveApply()), reportApplicability(row.computerApplicability()),
+                    reportLoopbackMode(report.loopbackMode()), reportPolicySource(row.source()));
+            }).toList();
             byte[] csv = reports.csv(columns, rows).getBytes(StandardCharsets.UTF_8);
             return new DownloadResponse(new ByteArrayInputStream(csv), "gpo-inheritance.csv", "text/csv; charset=UTF-8", csv.length);
         }), messages.getMessage("report_parameters.csv", null, locale.getCurrentLocale()));
     }
 
     private String reportPolicyName(GroupPolicyInheritanceReport.Row row) {
+        if (row.source() == PolicySource.LOCAL) return message("report_local_policy");
         return row.displayName() == null || row.displayName().isBlank() ? row.link().policyDn() : row.displayName();
     }
 
@@ -437,6 +506,22 @@ public class GroupPoliciesView extends VerticalLayout implements HasDynamicTitle
         String reference = filter.displayName() == null || filter.displayName().isBlank()
                 ? filter.domain() + " / " + filter.id() : filter.displayName();
         return reference + " · " + label;
+    }
+
+    private String reportLoopbackMode(LoopbackMode mode) {
+        return mode == null ? "" : message("loopback_" + mode.name().toLowerCase(java.util.Locale.ROOT));
+    }
+
+    private String reportPolicySource(PolicySource source) {
+        return source == null ? "" : message("report_source_" + source.name().toLowerCase(java.util.Locale.ROOT));
+    }
+
+    private String reportApplicability(GroupPolicyInheritanceReport.Applicability applicability) {
+        return applicability == null ? "" : message("report_applicability_" + applicability.name().toLowerCase(java.util.Locale.ROOT));
+    }
+
+    private String reportEffectiveApply(GroupPolicyInheritanceReport.EffectiveApply access) {
+        return access == null ? "" : message("report_effective_apply_" + access.name().toLowerCase(java.util.Locale.ROOT));
     }
 
     private String reportApplyPermissions(GroupPolicyInheritanceReport.ApplyPermissions permissions) {

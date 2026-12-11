@@ -87,7 +87,9 @@ public interface LdapServiceClient {
 
     @GetExchange("/api/ldap/group-policies/inheritance/report")
     GroupPolicyInheritanceReport getGroupPolicyInheritanceReport(@RequestParam String targetDn,
-            @RequestParam(required = false) String siteDn);
+            @RequestParam(required = false) String siteDn, @RequestParam(required = false) String computerHost,
+            @RequestParam(required = false) String userDn,
+            @RequestParam(required = false) GroupPolicyInheritanceReport.LoopbackMode loopbackMode);
 
     @GetExchange("/api/ldap/audit")
     ResponseEntity<PageResponse<AuditDto>> getAudit(@RequestParam int page, @RequestParam int size, @RequestParam String sort, @RequestParam Map<String, String> filters);

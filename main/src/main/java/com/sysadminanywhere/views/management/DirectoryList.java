@@ -1,0 +1,85 @@
+package com.sysadminanywhere.views.management;
+
+import com.sysadminanywhere.control.MobileFiltersToggle;
+import com.vaadin.flow.component.Component;
+import com.vaadin.flow.component.Key;
+import com.vaadin.flow.component.button.Button;
+import com.vaadin.flow.component.button.ButtonVariant;
+import com.vaadin.flow.component.grid.Grid;
+import com.vaadin.flow.component.grid.GridVariant;
+import com.vaadin.flow.component.html.Div;
+import com.vaadin.flow.component.html.Span;
+import com.vaadin.flow.component.icon.SvgIcon;
+import com.vaadin.flow.component.orderedlayout.FlexComponent;
+import com.vaadin.flow.component.orderedlayout.HorizontalLayout;
+import com.vaadin.flow.component.orderedlayout.VerticalLayout;
+import com.vaadin.flow.component.textfield.TextField;
+import com.vaadin.flow.data.renderer.ComponentRenderer;
+import com.vaadin.flow.theme.lumo.LumoUtility;
+
+import java.util.function.Function;
+import java.util.function.Predicate;
+
+public final class DirectoryList extends VerticalLayout {
+    public DirectoryList(String filtersLabel, Filters filters, Component status, Component grid) {
+        super(new MobileFiltersToggle(filtersLabel, filters), filters, status, grid);
+        setSizeFull();
+    }
+
+    public static <T> void configureGrid(Grid<T> grid, boolean groups, String header, Function<T, String> name,
+                                         Predicate<T> disabled) {
+        grid.addThemeVariants(GridVariant.LUMO_ROW_STRIPES, GridVariant.LUMO_NO_BORDER);
+        grid.addClassNames(LumoUtility.Border.TOP, LumoUtility.BorderColor.CONTRAST_10);
+        grid.addColumn(new ComponentRenderer<>(entry -> {
+            var icon = new SvgIcon(groups ? "icons/group.svg" : "icons/user.svg");
+            if (groups) icon.setColor("grey");
+            else icon.addClassName(disabled.test(entry) ? "disabled-object-icon" : "enabled-object-icon");
+            var row = new HorizontalLayout(icon, new Span(name.apply(entry)));
+            row.setAlignItems(FlexComponent.Alignment.CENTER);
+            return row;
+        })).setHeader(header).setAutoWidth(true);
+    }
+
+    public static class Filters extends Div {
+        protected final TextField cn;
+        private final Div actions = new Div();
+        private final Button searchButton;
+
+        public Filters(String name, String reset, String search, Runnable onSearch) {
+            cn = new TextField(name);
+            setWidthFull();
+            addClassName("filter-layout");
+            addClassNames(LumoUtility.Padding.Horizontal.LARGE, LumoUtility.Padding.Vertical.MEDIUM,
+                    LumoUtility.BoxSizing.BORDER);
+            var resetButton = new Button(reset, event -> {
+                cn.clear();
+                resetAdditionalFilters();
+                onSearch.run();
+            });
+            resetButton.addThemeVariants(ButtonVariant.LUMO_TERTIARY);
+            searchButton = new Button(search, event -> onSearch.run());
+            searchButton.addThemeVariants(ButtonVariant.LUMO_PRIMARY);
+            actions.add(resetButton, searchButton);
+            actions.addClassNames(LumoUtility.Gap.SMALL, "actions");
+            add(cn, actions);
+        }
+
+        protected void resetAdditionalFilters() {}
+
+        protected void addFilter(Component filter) {
+            addComponentAtIndex(getComponentCount() - 1, filter);
+        }
+
+        void addAction(Component action) {
+            actions.add(action);
+        }
+
+        void enableEnterSearch() {
+            searchButton.addClickShortcut(Key.ENTER);
+        }
+
+        TextField nameField() {
+            return cn;
+        }
+    }
+}

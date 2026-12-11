@@ -305,11 +305,11 @@ Use the default `AD` provider for Active Directory administration.
 
 #### Microsoft Entra ID
 
-Set `DIRECTORY_PROVIDER=ENTRA_ID` for an installation that uses a single Microsoft Entra ID tenant in the global Microsoft cloud. SysadminAnywhere opens the Microsoft sign-in flow and uses delegated Microsoft Graph access to search users and groups and browse direct group membership. The Entra workspace is read-only.
+Set `DIRECTORY_PROVIDER=ENTRA_ID` for an installation that uses a single Microsoft Entra ID tenant in the global Microsoft cloud. SysadminAnywhere opens the Microsoft sign-in flow and uses delegated Microsoft Graph access. The **Users** and **Groups** pages provide read-only search and direct group membership.
 
 1. Register a single-tenant **Web** application. Add the redirect URI for the public SysadminAnywhere address, such as `https://sysadmin.example.com/login/oauth2/code/entra`.
 2. Add the delegated Microsoft Graph permissions `User.ReadBasic.All` and `GroupMember.Read.All`, then grant tenant consent.
-3. Create application roles with values `SysadminAnywhere.Reader` and `SysadminAnywhere.Admin` for users and assign users or groups to a role in the enterprise application. Both roles can browse the Entra workspace. The application uses the signed Entra role claim when users sign in.
+3. Create application roles with values `SysadminAnywhere.Reader` and `SysadminAnywhere.Admin` for users and assign users or groups to a role in the enterprise application. Both roles can browse **Users** and **Groups**. The application uses the signed Entra role claim when users sign in.
 4. In `docker/prod/.env`, set `DIRECTORY_PROVIDER=ENTRA_ID`, `ENTRA_TENANT_ID`, `ENTRA_CLIENT_ID`, and `ENTRA_CLIENT_SECRET`. Behind a reverse proxy, set `ENTRA_REDIRECT_URI` to the registered public callback URL. For a separate-services deployment, configure `DIRECTORY_PROVIDER` on both `main` and `directory`. The Entra settings are used by `main`.
 
 If `ALLOWED_USERS` is set, use Entra object IDs. If `ALLOWED_GROUPS` is set, use the local role names `ROLE_READER` and `ROLE_ADMIN`. Actual Graph results depend on the signed-in user's Microsoft Graph access. Graph v1.0 can omit service principals from group membership results, and objects with limited access may appear by ID.

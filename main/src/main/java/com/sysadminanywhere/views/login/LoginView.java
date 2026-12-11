@@ -6,8 +6,7 @@ import com.sysadminanywhere.config.LoginRestrictionConfiguration;
 import com.sysadminanywhere.security.AuthenticatedUser;
 import com.sysadminanywhere.service.AuthService;
 import com.sysadminanywhere.service.LocaleService;
-import com.sysadminanywhere.views.management.FreeIpaView;
-import com.sysadminanywhere.views.management.OpenLdapView;
+import com.sysadminanywhere.views.management.users.UsersView;
 import com.vaadin.flow.component.login.LoginI18n;
 import com.vaadin.flow.component.login.LoginOverlay;
 import com.vaadin.flow.router.BeforeEnterEvent;
@@ -61,8 +60,7 @@ public class LoginView extends LoginOverlay implements BeforeEnterObserver, HasD
             default -> null;
         };
         homeRoute = switch (directoryProvider) {
-            case FREEIPA -> FreeIpaView.ROUTE;
-            case OPENLDAP -> OpenLdapView.ROUTE;
+            case FREEIPA, OPENLDAP -> UsersView.ROUTE;
             default -> "";
         };
 
