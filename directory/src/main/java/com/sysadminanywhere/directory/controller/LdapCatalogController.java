@@ -24,6 +24,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import jakarta.servlet.http.HttpServletRequest;
 
+import java.util.Map;
 import java.util.List;
 
 @RestController
@@ -104,6 +105,11 @@ public class LdapCatalogController {
     @GetMapping("/api/openldap/users/password-policy")
     public OpenLdapPasswordPolicyDto openLdapUserPasswordPolicy(@RequestParam String login) throws LdapException {
         return directory.openLdapUserPasswordPolicy(login);
+    }
+
+    @GetMapping("/api/openldap/card")
+    public Map<String, List<String>> card(@RequestParam String name, @RequestParam boolean group) throws LdapException {
+        return directory.openLdapCard(name, group);
     }
 
     @GetMapping("/api/openldap/users/attributes")

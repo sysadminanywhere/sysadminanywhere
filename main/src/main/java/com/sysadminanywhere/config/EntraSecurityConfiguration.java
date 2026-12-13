@@ -45,7 +45,9 @@ public class EntraSecurityConfiguration {
     ClientRegistrationRepository entraClientRegistrationRepository(
             @Value("${app.directory.entra.client-id}") String clientId,
             @Value("${app.directory.entra.client-secret}") String secret,
-            @Value("${app.directory.entra.redirect-uri}") String redirectUri) {
+            @Value("${app.directory.entra.redirect-uri}") String redirectUri,
+            @Value("${app.directory.entra.edit-users:false}") boolean editUsers,
+            @Value("${app.directory.entra.edit-groups:false}") boolean editGroups) {
         if (secret.isBlank()) throw new IllegalArgumentException("ENTRA_CLIENT_SECRET is required");
         String endpoint = "https://login.microsoftonline.com/" + tenant;
         return new InMemoryClientRegistrationRepository(ClientRegistration.withRegistrationId(REGISTRATION)
@@ -60,8 +62,9 @@ public class EntraSecurityConfiguration {
                 .authorizationUri(endpoint + "/oauth2/v2.0/authorize")
                 .tokenUri(endpoint + "/oauth2/v2.0/token")
                 .jwkSetUri(endpoint + "/discovery/v2.0/keys")
-                .scope("openid", "profile", "offline_access", "https://graph.microsoft.com/User.ReadBasic.All",
-                        "https://graph.microsoft.com/GroupMember.Read.All")
+                .scope("openid", "profile", "offline_access",
+                        "https://graph.microsoft.com/" + (editUsers ? "User.ReadWrite.All" : "User.ReadBasic.All"),
+                        "https://graph.microsoft.com/" + (editGroups ? "Group.ReadWrite.All" : "GroupMember.Read.All"))
                 .build());
     }
 

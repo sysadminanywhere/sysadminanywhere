@@ -171,6 +171,38 @@ class CatalogViewTest {
         assertFalse(button(view, "Next page").isVisible());
     }
 
+    @Test
+    void openLdapCardUsesFreshReadAndDoesNotMaskPartialSearchAfterDenial() {
+        var client = mock(LdapCatalogClient.class);
+        var row = new Entry("sam", "Sam", "old@example.test", null);
+        when(client.users("openldap", "", 1000)).thenReturn(new DirectorySearchResult(List.of(row), true));
+        when(client.openLdapCard("sam", false)).thenThrow(HttpClientErrorException.create(
+                HttpStatus.FORBIDDEN, "", HttpHeaders.EMPTY, null, null));
+        var view = list(false, new DirectoryBrowseService.LdapCatalog(client, "openldap"));
+        button(view, "Search").click();
+        grid(view, 0).select(row);
+        button(view, "Details").click();
+        verify(client).openLdapCard("sam", false);
+        var messages = children(view).filter(Span.class::isInstance).map(Span.class::cast)
+                .filter(Span::isVisible).map(Span::getText).toList();
+        assertTrue(messages.stream().anyMatch(value -> value.startsWith("Access denied")));
+        assertTrue(messages.stream().anyMatch(value -> value.contains("Refine")));
+    }
+
+    @Test
+    void cardPreservesMultipleValuesAndOnlyDisplaysReadOnlyKnownFields() {
+        var locale = mock(LocaleService.class);
+        when(locale.getCurrentLocale()).thenReturn(Locale.ENGLISH);
+        var adapter = new DirectoryBrowseService.LdapCatalog(mock(LdapCatalogClient.class), "openldap");
+        var controller = new CatalogListController(false, adapter, mock(AuthenticatedUser.class),
+                new I18nConfiguration(locale).messageSource(), locale);
+        var layout = controller.cardFields(java.util.Map.of("mail", List.of("a", "b"),
+                "userPassword", List.of("excluded"), "gidNumber", List.of("52")));
+        var fields = layout.getChildren().map(com.vaadin.flow.component.textfield.TextField.class::cast).toList();
+        assertEquals(List.of("a", "b", "52"), fields.stream().map(field -> field.getValue()).toList());
+        assertTrue(fields.stream().allMatch(field -> field.isReadOnly()));
+    }
+
     private static Stream<Component> children(Component parent) {
         return Stream.concat(Stream.of(parent), parent.getChildren().flatMap(CatalogViewTest::children));
     }

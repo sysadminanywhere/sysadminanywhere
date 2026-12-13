@@ -40,6 +40,7 @@ import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClientException;
 
 final class LdapDirectoryActions extends VerticalLayout {
+    private final LdapCatalog catalog;
     private final LdapCatalogClient directory;
     private final boolean freeIpa;
     private final boolean canModify;
@@ -59,6 +60,7 @@ final class LdapDirectoryActions extends VerticalLayout {
                          Runnable resetSearch,
                          Consumer<DirectorySearchResult.Entry> reloadMembers, AuthenticatedUser user,
                          MessageSource messages, LocaleService locale) {
+        this.catalog = catalog;
         this.directory = catalog.client();
         this.provider = catalog.provider();
         this.freeIpa = provider.equals("freeipa");
@@ -77,7 +79,11 @@ final class LdapDirectoryActions extends VerticalLayout {
         tools.setWrap(true);
         actions.setWrap(true);
         boolean admin = UiAuthorization.isAdmin();
-        canModify = freeIpa && admin;
+        canModify = admin;
+        if (admin) actions.add(DirectoryEditor.editButton(text("common.edit"), () -> {
+            var entry = entries.asSingleSelect().getValue();
+            if (entry != null) edit(entry, null);
+        }));
         if (freeIpa) {
             if (admin) configureFreeIpaActions(tools, actions);
         } else {
@@ -109,15 +115,14 @@ final class LdapDirectoryActions extends VerticalLayout {
     }
 
     private void configureFreeIpaActions(HorizontalLayout tools, HorizontalLayout actions) {
-        tools.add(new Button(text("freeipa.create"), event -> editEntry(null)));
+        tools.add(new Button(text("freeipa.create"), event -> createFreeIpaEntry()));
         if (!groupTab) {
             tools.add(new Button(text("freeipa.restore_user"), event -> restoreFreeIpaUser()),
                     new Button(text("freeipa.policies"), event -> new FreeIpaPasswordPoliciesDialog(directory, this::text).open()),
                     new Button(text("freeipa.hbac"), event -> new FreeIpaHbacDialog(directory, this::text).open()),
                     new Button(text("freeipa.sudo"), event -> new FreeIpaSudoDialog(directory, this::text).open()));
         }
-        actions.add(new Button(text("freeipa.edit"), event -> editEntry(entries.asSingleSelect().getValue())),
-                new Button(text("freeipa.delete"), event -> deleteEntry()));
+        actions.add(new Button(text("freeipa.delete"), event -> deleteEntry()));
         if (groupTab) return;
 
         Button enable = new Button(text("freeipa.enable"), event -> changeAccount(false));
@@ -139,11 +144,7 @@ final class LdapDirectoryActions extends VerticalLayout {
     private void configureOpenLdapActions(HorizontalLayout tools, HorizontalLayout actions) {
         if (groupTab) {
             tools.add(new Button(text("openldap.create_group"), event -> createOpenLdapGroup()));
-            actions.add(new Button(text("openldap.edit_description"), event -> {
-                var group = entries.asSingleSelect().getValue();
-                if (group != null) editOpenLdapDescription(group.detail(), description ->
-                        directory.updateOpenLdapGroupDescription(group.name(), description), refresh);
-            }), new Button(text("openldap.rename_group"), event ->
+            actions.add(new Button(text("openldap.rename_group"), event ->
                     renameOpenLdapGroup(entries.asSingleSelect().getValue().name())),
                     new Button(text("openldap.delete_group"), event -> {
                         var group = entries.asSingleSelect().getValue();
@@ -155,9 +156,7 @@ final class LdapDirectoryActions extends VerticalLayout {
             return;
         }
         tools.add(new Button(text("openldap.create_user"), event -> createOpenLdapUser()));
-        actions.add(new Button(text("openldap.edit_user"), event ->
-                editOpenLdapUser(entries.asSingleSelect().getValue().name())),
-                new Button(text("openldap.rename_user"), event ->
+        actions.add(new Button(text("openldap.rename_user"), event ->
                         renameOpenLdapUser(entries.asSingleSelect().getValue().name())),
                 new Button(text("openldap.password_reset"), event ->
                         openOpenLdapPasswordDialog(entries.asSingleSelect().getValue().name(), () -> {})),
@@ -475,7 +474,7 @@ final class LdapDirectoryActions extends VerticalLayout {
 
     private void openFreeIpaDetails(DirectorySearchResult.Entry entry, boolean group) {
         try {
-            var details = group ? directory.freeIpaGroupDetails(entry.name()) : directory.freeIpaUserDetails(entry.name());
+            var details = catalog.details(group, entry.name());
             var dialog = new Dialog();
             dialog.setHeaderTitle(entry.name());
             var fields = new VerticalLayout();
@@ -517,7 +516,8 @@ final class LdapDirectoryActions extends VerticalLayout {
                 fields.add(manager, managerGroup, add);
             }
             dialog.add(fields);
-            dialog.getFooter().add(new Button(text("freeipa.cancel"), event -> dialog.close()));
+            dialog.getFooter().add(new Button(text("common.close"), event -> dialog.close()));
+            addEditAction(dialog, entry);
             dialog.open();
         } catch (RestClientException exception) {
             Notification.show(text("freeipa.read_error"));
@@ -536,39 +536,6 @@ final class LdapDirectoryActions extends VerticalLayout {
             update(() -> directory.renameOpenLdapUser(login, new OpenLdapUserDto.Rename(name.getValue())), () -> {
                 dialog.close();
                 resetSearch.run();
-            });
-        });
-        dialog.getFooter().add(new Button(text("freeipa.cancel"), event -> dialog.close()), save);
-        dialog.open();
-    }
-
-    private void editOpenLdapUser(String login) {
-        OpenLdapUserDto.Details details;
-        try {
-            details = directory.openLdapUserDetails(login);
-        } catch (RestClientException exception) {
-            Notification.show(text("openldap.read_error"));
-            return;
-        }
-        boolean posix = "posixAccount".equals(details.profile().objectClass());
-        boolean cnLogin = "cn".equals(details.profile().loginAttribute());
-        Dialog dialog = new Dialog();
-        dialog.setHeaderTitle(text("openldap.edit_user"));
-        TextField commonName = requiredText("openldap.common_name", 256);
-        commonName.setValue(details.attributes().commonName());
-        commonName.setReadOnly(cnLogin);
-        TextField detail = requiredText(posix ? "openldap.home_directory" : "openldap.surname", posix ? 1024 : 256);
-        detail.setValue(posix ? details.attributes().homeDirectory() : details.attributes().surname());
-        dialog.add(new VerticalLayout(commonName, detail));
-        Button save = new Button(text("freeipa.save"), event -> {
-            commonName.setInvalid(!cnLogin && commonName.getValue().isBlank());
-            detail.setInvalid(posix ? !detail.getValue().startsWith("/") : detail.getValue().isBlank());
-            if (commonName.isInvalid() || detail.isInvalid()) return;
-            var attributes = new OpenLdapUserDto.Attributes(cnLogin ? null : commonName.getValue(),
-                    posix ? null : detail.getValue(), posix ? detail.getValue() : null);
-            update(() -> directory.updateOpenLdapUserAttributes(login, attributes), () -> {
-                dialog.close();
-                refresh.run();
             });
         });
         dialog.getFooter().add(new Button(text("freeipa.cancel"), event -> dialog.close()), save);
@@ -748,13 +715,24 @@ final class LdapDirectoryActions extends VerticalLayout {
         dialog.open();
     }
 
-    private void editEntry(DirectorySearchResult.Entry entry) {
-        if (groupTab) {
-            editFreeIpaGroup(entry);
-            return;
+    void addEditAction(Dialog card, DirectorySearchResult.Entry entry) {
+        if (canModify) card.getFooter().add(DirectoryEditor.editButton(text("common.edit"), () -> edit(entry, card)));
+    }
+
+    private void edit(DirectorySearchResult.Entry entry, Dialog card) {
+        if (!canModify || !UiAuthorization.isAdmin()) return;
+        try {
+            var dialog = new LdapEntryEditor(catalog, key -> text(key), refresh).build(groupTab, entry.name());
+            if (card != null) card.close();
+            dialog.open();
+        } catch (RestClientException ex) {
+            Notification.show(text(catalog.errorKey(ex)));
         }
-        if (entry != null) {
-            editFreeIpaUser(entry.name());
+    }
+
+    private void createFreeIpaEntry() {
+        if (groupTab) {
+            createFreeIpaGroup();
             return;
         }
         Map<String, AbstractField<?, String>> fields = new LinkedHashMap<>();
@@ -773,42 +751,23 @@ final class LdapDirectoryActions extends VerticalLayout {
         });
     }
 
-    private void editFreeIpaGroup(DirectorySearchResult.Entry entry) {
-        boolean create = entry == null;
-        String existingGid = "";
-        if (!create) {
-            try {
-                var values = directory.freeIpaGroupDetails(entry.name()).get("gidnumber");
-                if (values != null && !values.isEmpty()) existingGid = values.getFirst();
-            } catch (RestClientException exception) {
-                Notification.show(text("freeipa.read_error"));
-                return;
-            }
-        }
-
+    private void createFreeIpaGroup() {
         var dialog = new Dialog();
-        dialog.setHeaderTitle(text(create ? "freeipa.create" : "freeipa.edit"));
+        dialog.setHeaderTitle(text("freeipa.create"));
         var name = new TextField(text("freeipa.name"));
         name.setRequired(true);
         var description = new TextField(text("freeipa.description"));
-        if (!create && entry.detail() != null) description.setValue(entry.detail());
-        var posix = new Checkbox(text(create ? "freeipa.posix_group" : "freeipa.convert_posix_group"), create);
+        var posix = new Checkbox(text("freeipa.posix_group"), true);
         var gid = new TextField(text("freeipa.group_detail.gidnumber"));
         gid.setMaxLength(10);
-        gid.setValue(existingGid);
-        boolean hasGid = !existingGid.isEmpty();
-        posix.setVisible(!hasGid);
-        gid.setEnabled(hasGid || create);
         posix.addValueChangeListener(event -> gid.setEnabled(event.getValue()));
-        String originalGid = existingGid;
-        var form = new VerticalLayout(description, posix, gid);
-        if (create) form.addComponentAsFirst(name);
+        var form = new VerticalLayout(name, description, posix, gid);
         dialog.add(form);
         dialog.getFooter().add(new Button(text("freeipa.cancel"), event -> dialog.close()),
                 new Button(text("freeipa.save"), event -> {
                     String value = gid.getValue().strip();
                     Long gidNumber = null;
-                    if (gid.isEnabled() && !value.isEmpty() && !value.equals(originalGid)) {
+                    if (gid.isEnabled() && !value.isEmpty()) {
                         if (!value.matches("[0-9]{1,10}") || Long.parseLong(value) < 1
                                 || Long.parseLong(value) > 4294967294L) {
                             gid.setErrorMessage(text("freeipa.write_invalid"));
@@ -818,41 +777,13 @@ final class LdapDirectoryActions extends VerticalLayout {
                         gidNumber = Long.valueOf(value);
                     }
                     gid.setInvalid(false);
-                    Boolean posixSetting = create ? posix.getValue() : posix.getValue() ? Boolean.TRUE : null;
-                    var settings = new FreeIpaGroupSettings(description.getValue(), posixSetting, gidNumber);
-                    update(() -> {
-                        if (create) directory.createFreeIpaGroup(name.getValue(), settings);
-                        else directory.updateGroup(entry.name(), settings);
-                    }, () -> {
+                    var settings = new FreeIpaGroupSettings(description.getValue(), posix.getValue(), gidNumber);
+                    update(() -> directory.createFreeIpaGroup(name.getValue(), settings), () -> {
                         dialog.close();
                         refresh.run();
                     });
                 }));
         dialog.open();
-    }
-
-    private void editFreeIpaUser(String name) {
-        try {
-            var details = directory.freeIpaUserDetails(name);
-            Map<String, AbstractField<?, String>> fields = new LinkedHashMap<>();
-            Map<String, String> original = new LinkedHashMap<>();
-            for (String attribute : java.util.List.of("givenname", "sn", "cn", "mail", "homedirectory", "loginshell")) {
-                var values = details.getOrDefault(attribute, java.util.List.of());
-                if (values.size() > 1) continue;
-                String value = values.isEmpty() ? "" : values.getFirst();
-                var field = new TextField(text("freeipa.user_detail." + attribute));
-                field.setMaxLength(1024);
-                field.setValue(value);
-                fields.put(attribute, field);
-                original.put(attribute, value);
-            }
-            editDialog("freeipa.edit", fields, changes -> {
-                changes.entrySet().removeIf(change -> change.getValue().equals(original.get(change.getKey())));
-                if (!changes.isEmpty()) directory.updateUser("attributes", name, changes);
-            });
-        } catch (RestClientException exception) {
-            Notification.show(text("freeipa.read_error"));
-        }
     }
 
     private void restoreFreeIpaUser() {

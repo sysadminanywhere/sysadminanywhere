@@ -15,6 +15,7 @@ import org.springframework.web.client.HttpClientErrorException;
 
 import java.net.URI;
 import java.util.List;
+import java.util.Map;
 
 @Service
 public class DirectoryBrowseService {
@@ -55,12 +56,19 @@ public class DirectoryBrowseService {
     public record CatalogPage(List<Entry> entries, URI next, boolean limitReached) {}
 
     public sealed interface CatalogAdapter permits LdapCatalog, EntraCatalog {
+        Map<String, List<String>> details(boolean group, String id);
         CatalogPage search(boolean groups, String query, URI next);
         CatalogPage members(String group, URI next);
         String errorKey(RuntimeException exception);
     }
 
     public record LdapCatalog(LdapCatalogClient client, String provider) implements CatalogAdapter {
+        @Override
+        public Map<String, List<String>> details(boolean group, String id) {
+            if ("openldap".equals(provider)) return client.openLdapCard(id, group);
+            return group ? client.freeIpaGroupDetails(id) : client.freeIpaUserDetails(id);
+        }
+
         @Override
         public CatalogPage search(boolean groups, String query, URI next) {
             var result = groups ? client.groups(provider, query, 1000) : client.users(provider, query, 1000);
@@ -76,6 +84,7 @@ public class DirectoryBrowseService {
 
         @Override
         public String errorKey(RuntimeException exception) {
+            if (exception instanceof HttpClientErrorException.NotFound) return "catalog.missing";
             if (exception instanceof HttpClientErrorException.Unauthorized) return "catalog.session_expired";
             if (exception instanceof HttpClientErrorException.Forbidden) return "catalog.access_denied";
             if (exception instanceof HttpClientErrorException.TooManyRequests) return "catalog.throttled";
@@ -83,7 +92,12 @@ public class DirectoryBrowseService {
         }
     }
 
-    private record EntraCatalog(EntraGraphService graph) implements CatalogAdapter {
+    public record EntraCatalog(EntraGraphService graph) implements CatalogAdapter {
+        @Override
+        public Map<String, List<String>> details(boolean group, String id) {
+            return graph.details(group, id);
+        }
+
         @Override
         public CatalogPage search(boolean groups, String query, URI next) {
             return page(graph.search(groups, query, next));
@@ -102,6 +116,7 @@ public class DirectoryBrowseService {
 
         @Override
         public String errorKey(RuntimeException exception) {
+            if (exception instanceof HttpClientErrorException.NotFound) return "catalog.missing";
             if (exception instanceof OAuth2AuthorizationException || exception instanceof HttpClientErrorException.Unauthorized) {
                 return "entra.session_expired";
             }

@@ -55,6 +55,9 @@ public interface LdapCatalogClient {
     @GetExchange("/api/openldap/users/password-policy")
     OpenLdapPasswordPolicyDto openLdapUserPasswordPolicy(@RequestParam String login);
 
+    @GetExchange("/api/openldap/card")
+    Map<String, List<String>> openLdapCard(@RequestParam String name, @RequestParam boolean group);
+
     @GetExchange("/api/openldap/users/attributes")
     OpenLdapUserDto.Details openLdapUserDetails(@RequestParam String login);
 

@@ -335,7 +335,7 @@ public class UserDetailsView extends Div implements BeforeEnterObserver, MenuCon
     @Override
     public MenuBar getMenu() {
         MenuBar menuBar = new MenuBar();
-        MenuHelper.createIconItem(menuBar, "/icons/pencil.svg", getMessage("user_details_view.update"), event -> {
+        MenuHelper.createIconItem(menuBar, "/icons/pencil.svg", getMessage("common.edit"), event -> {
             updateDialog().open();
         });
         MenuHelper.createIconItem(menuBar, "/icons/portrait.svg", getMessage("user_details_view.photo"), event -> {

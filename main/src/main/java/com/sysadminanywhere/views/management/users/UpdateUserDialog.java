@@ -5,7 +5,8 @@ import com.sysadminanywhere.service.LocaleService;
 import com.sysadminanywhere.service.UsersService;
 import org.springframework.context.MessageSource;
 import com.vaadin.flow.component.button.Button;
-import com.vaadin.flow.component.button.ButtonVariant;
+import com.sysadminanywhere.views.management.DirectoryEditor;
+import org.springframework.beans.BeanUtils;
 import com.vaadin.flow.component.dialog.Dialog;
 import com.vaadin.flow.component.formlayout.FormLayout;
 import com.vaadin.flow.component.notification.Notification;
@@ -26,9 +27,6 @@ public class UpdateUserDialog extends Dialog {
         this.user = userEntry;
         this.messageSource = messageSource;
         this.localeService = localeService;
-
-        setHeaderTitle(getMessage("update_user_dialog.title"));
-        setWidth("min(800px, calc(100vw - 32px))");
 
         TabSheet tabSheet = new TabSheet();
 
@@ -127,13 +125,11 @@ public class UpdateUserDialog extends Dialog {
 
         add(tabSheet);
 
-        com.vaadin.flow.component.html.Span saveError = new com.vaadin.flow.component.html.Span();
-        saveError.addClassName("dialog-save-error");
-        saveError.setVisible(false);
-        add(saveError);
+        var saveError = DirectoryEditor.configure(this, false, user.getCn(), this::getMessage);
 
         Button saveButton = new com.vaadin.flow.component.button.Button(getMessage("common.save"), e -> {
-            UserEntry entry = user;
+            var entry = new UserEntry();
+            BeanUtils.copyProperties(user, entry);
 
             entry.setDisplayName(txtDisplayName.getValue());
             entry.setFirstName(txtFirstName.getValue());
@@ -161,6 +157,7 @@ public class UpdateUserDialog extends Dialog {
 
             try {
                 usersService.update(entry);
+                BeanUtils.copyProperties(entry, user);
                 updateView.run();
 
                 Notification notification = Notification.show(getMessage("update_user_dialog.user_updated"));
@@ -174,13 +171,7 @@ public class UpdateUserDialog extends Dialog {
             close();
         });
 
-        saveButton.addThemeVariants(ButtonVariant.LUMO_PRIMARY);
-
-        com.vaadin.flow.component.button.Button cancelButton = new Button(getMessage("common.cancel"), e -> close());
-
-        getFooter().add(cancelButton);
-        getFooter().add(saveButton);
-
+        DirectoryEditor.footer(this, saveButton, this::getMessage);
     }
 
     private String getMessage(String key) {

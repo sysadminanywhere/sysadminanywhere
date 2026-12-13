@@ -26,6 +26,37 @@ import static org.mockito.ArgumentMatchers.any;
 
 class OpenLdapProfileTest {
     @Test
+    void cardsReadOnlyVisibleProfileAttributesAndCheckEntryType() throws Exception {
+        var profile = new OpenLdapProfile(DirectoryProvider.OPENLDAP, PEOPLE, GROUPS, "uid",
+                "inetOrgPerson", "", "", "", "", true, true);
+        var connection = mock(LdapConnection.class);
+        var ldap = mock(LdapService.class);
+        when(ldap.executeAsCatalogUser(any())).thenAnswer(call ->
+                call.<LdapService.LdapConnectionOperation<?>>getArgument(0).execute(connection));
+        var catalog = new LdapCatalogService(mock(FreeIpaProfile.class), profile, ldap);
+        var user = profile.userDn("sam");
+        var group = profile.groupDn("team");
+        when(connection.lookup(org.mockito.ArgumentMatchers.eq(user), any(String[].class)))
+                .thenReturn(new DefaultEntry(user, "objectClass: inetOrgPerson", "uid: sam",
+                        "mail: z@example.test", "mail: a@example.test", "userPassword: excluded"),
+                        new DefaultEntry(user, "objectClass: device"));
+        when(connection.lookup(org.mockito.ArgumentMatchers.eq(group), any(String[].class)))
+                .thenReturn(new DefaultEntry(group, "objectClass: posixGroup", "gidNumber: 52",
+                        "memberUid: sam")).thenReturn(null);
+        var attributes = catalog.openLdapCard("sam", false);
+        assertEquals(List.of("a@example.test", "z@example.test"), attributes.get("mail"));
+        assertEquals(java.util.Set.of("dn", "objectClass", "uid", "mail"), attributes.keySet());
+        var fields = catalog.openLdapCard("team", true);
+        assertEquals(List.of("52"), fields.get("gidNumber"));
+        assertEquals(java.util.Set.of("dn", "objectClass", "gidNumber"), fields.keySet());
+        for (boolean isGroup : List.of(true, false)) {
+            var error = assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                    () -> catalog.openLdapCard(isGroup ? "team" : "sam", isGroup));
+            assertEquals(404, error.getStatusCode().value());
+        }
+    }
+
+    @Test
     void removesOnlyDirectLinkAndReportsLastMemberConflict() throws Exception {
         var profile = new OpenLdapProfile(DirectoryProvider.OPENLDAP, PEOPLE, GROUPS, "uid",
                 "inetOrgPerson", "", "", "", "", true, true);

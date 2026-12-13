@@ -162,7 +162,7 @@ public class GroupDetailsView extends Div implements BeforeEnterObserver, MenuCo
     @Override
     public MenuBar getMenu() {
         MenuBar menuBar = new MenuBar();
-        MenuHelper.createIconItem(menuBar, "/icons/pencil.svg", getMessage("group_details_view.update"), event -> {
+        MenuHelper.createIconItem(menuBar, "/icons/pencil.svg", getMessage("common.edit"), event -> {
             updateDialog().open();
         });
         MenuHelper.createIconItem(menuBar, "/icons/trash.svg", getMessage("group_details_view.delete"), event -> {

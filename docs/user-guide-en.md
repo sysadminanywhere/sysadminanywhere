@@ -15,7 +15,7 @@ Open `/login`. The deployment's [directory provider](../README.md#environment-co
 | Microsoft Active Directory | Sign in with your domain account. The dashboard opens. |
 | FreeIPA | Sign in with your FreeIPA username. Search users and groups and view direct members. Administrators with FreeIPA permissions can change account status and direct group membership. |
 | OpenLDAP | Sign in with your configured OpenLDAP username. Search users and groups and view direct members. Administrators with LDAP permission can manage entries and membership supported by the configured schema. |
-| Microsoft Entra ID | Use the Microsoft sign-in button. Search users and groups and view direct members in read-only mode. |
+| Microsoft Entra ID | Use the Microsoft sign-in button. Search users and groups and view direct members. Profile editing is optional. |
 
 The interface shows actions available for the provider and your role. The rest of this guide describes the features for Active Directory deployments.
 
@@ -23,7 +23,7 @@ Every AD login has read access. Direct members of the domain's `Domain Admins` g
 
 If an inventory scan reports `ConnectException` for `DIRECTORY_SERVICE`, Directory is unavailable at the configured address (for local runs, normally `http://localhost:8081`). Start Directory or correct the URL. Inventory retries temporary connection failures; the number of attempts and delay are controlled by `DIRECTORY_AUTH_MAX_ATTEMPTS` and `DIRECTORY_AUTH_RETRY_DELAY_MS`.
 
-In FreeIPA, OpenLDAP and Microsoft Entra ID, open **Management → Users** or **Groups**. Select a row and click **Details**, or double-click the row. FreeIPA loads the full entry from the directory. OpenLDAP and Entra ID show a summary of the listed fields. Select a group to view direct members. Entra ID supports previous and next pages for both results and members. FreeIPA and OpenLDAP show search results and direct members in pages of 100 rows. Search retrieves up to 1,000 entries. Refine the query if the results are incomplete. Changing pages clears the user selection. Run the search again to retrieve current data.
+In FreeIPA, OpenLDAP and Microsoft Entra ID, open **Management → Users** or **Groups**. Select a row and click **Details**, or double-click the row. Opening a card retrieves the entry again from the configured directory. OpenLDAP displays readable attributes, including multiple email addresses, the DN, object classes and POSIX fields. Entra ID retrieves the user or group by Microsoft Graph ID and displays the basic details available to your account. If the directory denies access, the application reports the error and keeps the search results. Select a group to view direct members. Entra ID supports previous and next pages for both results and members. FreeIPA and OpenLDAP show search results and direct members in pages of 100 rows. Search retrieves up to 1,000 entries. Refine the query if the results are incomplete. Changing pages clears the user selection. Run the search again to retrieve current data.
 
 In FreeIPA, administrators with directory permissions can select users with checkboxes and enable or disable them from the **⋯** menu. Review the names before confirming and check the result for each account afterwards. A new search clears selection. **No data** means the account state is unknown. If a change could not be confirmed, check the account before retrying.
 
@@ -31,7 +31,14 @@ In FreeIPA and OpenLDAP, administrators can select users, open **⋯**, and add 
 
 **Retry rejected changes** asks for confirmation again for explicitly rejected entries only. If the response was lost or processing stopped, check the records first. Successful and skipped operations are excluded from the retry.
 
-In OpenLDAP, editing entries and membership depends on the schema, role and LDAP permissions. Entra ID is read-only. The following sections describe Active Directory mode.
+**Editing users and groups.** Open a card and select **Edit**. Check the object name in the heading. **Save** submits changes and **Cancel** closes the form without writing. If the server rejects an update, the form retains the draft. If the entry changed, reopen the editor to review current values.
+
+- Active Directory provides user profile tabs and a group description.
+- FreeIPA supports single-valued profile fields, group descriptions and POSIX group IDs. Conversion to a POSIX group requires explicit selection.
+- OpenLDAP uses the configured schema. For CN-based logins, use the separate rename action. POSIX accounts require an absolute home directory path. Groups support single-valued descriptions.
+- Entra ID defaults to browsing. Editing requires the application administrator role, operator privileges and tenant consent to the corresponding delegated Graph permission. Enable `ENTRA_EDIT_USERS=true` with `User.ReadWrite.All` for users, or `ENTRA_EDIT_GROUPS=true` with `Group.ReadWrite.All` for groups. Restart Main and sign in again. Supported fields are the display name, given name and surname for cloud Member users, and display name and description for static Microsoft 365 groups and non-mail-enabled security groups. The editor excludes guests, synchronized objects, dynamic groups and role-assignable groups.
+
+The following sections describe Active Directory mode.
 
 ### 2.2 Interface Layout
 The interface consists of:

@@ -307,6 +307,32 @@ public class LdapCatalogService {
         });
     }
 
+    public Map<String, List<String>> openLdapCard(String name, boolean group) throws LdapException {
+        ensureOpenLdap();
+        if (group) validateOpenLdapGroupName(name);
+        Dn dn = group ? openLdap.groupDn(name) : openLdapUserDn(name);
+        String[] attributes = group
+                ? new String[]{"objectClass", "cn", "description", "gidNumber"}
+                : new String[]{"objectClass", "uid", "cn", "sn", "mail", "description", "uidNumber", "gidNumber", "homeDirectory"};
+        return ldapService.executeAsCatalogUser(connection -> {
+            var entry = connection.lookup(dn, attributes);
+            if (group) {
+                if (OpenLdapProfile.catalogMemberAttribute(entry) == null) {
+                    throw new ResponseStatusException(HttpStatus.NOT_FOUND, "LDAP group not found");
+                }
+            } else {
+                requireOpenLdapUser(entry);
+            }
+            Map<String, List<String>> fields = new LinkedHashMap<>();
+            fields.put("dn", List.of(entry.getDn().getName()));
+            for (String attribute : attributes) {
+                var values = attributeValues(entry.get(attribute));
+                if (!values.isEmpty()) fields.put(attribute, values);
+            }
+            return fields;
+        });
+    }
+
     public OpenLdapUserDto.Details openLdapUserDetails(String login) throws LdapException {
         ensureOpenLdap();
         var dn = openLdapUserDn(login);

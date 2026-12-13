@@ -1,6 +1,8 @@
 package com.sysadminanywhere.service;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
+import org.springframework.web.client.RestClientException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.test.web.client.MockRestServiceServer;
@@ -19,6 +21,41 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
 class EntraGraphServiceTest {
+    @Test
+    void detailsReadOnlyBasicAttributesForTheSelectedUser() {
+        var builder = RestClient.builder();
+        var server = MockRestServiceServer.bindTo(builder).build();
+        var id = "00000000-0000-4000-8000-000000000001";
+        server.expect(requestTo("https://graph.microsoft.com/v1.0/users/" + id
+                        + "?$select=id,displayName,userPrincipalName,mail,givenName,surname"))
+                .andExpect(header(HttpHeaders.AUTHORIZATION, "Bearer token"))
+                .andRespond(withSuccess().body("""
+                        {"id":"%s","displayName":"Alex","mail":null,"givenName":"Alex","other":"excluded"}
+                        """.formatted(id)));
+        var result = EntraGraphService.readDetails(builder.build(), new ObjectMapper(), "token", false, id);
+        assertEquals(java.util.Set.of("id", "displayName", "givenName"), result.keySet());
+        assertEquals(List.of("Alex"), result.get("displayName"));
+        server.verify();
+    }
+
+    @Test
+    void groupCardRejectsMismatchedResponseAndInvalidIdentifier() {
+        var builder = RestClient.builder();
+        var server = MockRestServiceServer.bindTo(builder).build();
+        var id = "00000000-0000-4000-8000-000000000002";
+        server.expect(requestTo("https://graph.microsoft.com/v1.0/groups/" + id
+                        + "?$select=id,displayName,mail,description"))
+                .andRespond(withSuccess().body("""
+                        {"id":"other","description":"wrong group"}
+                        """));
+        var client = builder.build();
+        assertThrows(RestClientException.class,
+                () -> EntraGraphService.readDetails(client, new ObjectMapper(), "token", true, "../users"));
+        assertThrows(RestClientException.class,
+                () -> EntraGraphService.readDetails(client, new ObjectMapper(), "token", true, id));
+        server.verify();
+    }
+
     @Test
     void retriesTheSameContinuationOnceAfterThrottling() {
         var uri = URI.create("https://graph.microsoft.com/v1.0/users?$skiptoken=next%2Bpage");

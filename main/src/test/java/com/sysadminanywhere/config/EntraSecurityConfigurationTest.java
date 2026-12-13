@@ -18,6 +18,21 @@ class EntraSecurityConfigurationTest {
     private static final String PERSON = "22222222-2222-4222-8222-222222222222";
 
     @Test
+    void editSwitchesOnlyRequestCorrespondingDelegatedScopes() {
+        var configuration = new EntraSecurityConfiguration(TENANT, new LoginRestrictionConfiguration());
+        for (boolean users : List.of(false, true)) {
+            for (boolean groups : List.of(false, true)) {
+                var client = configuration.entraClientRegistrationRepository(PERSON, "test", "", users, groups)
+                        .findByRegistrationId(EntraSecurityConfiguration.REGISTRATION);
+                assertEquals(java.util.Set.of("openid", "profile", "offline_access",
+                        "https://graph.microsoft.com/" + (users ? "User.ReadWrite.All" : "User.ReadBasic.All"),
+                        "https://graph.microsoft.com/" + (groups ? "Group.ReadWrite.All" : "GroupMember.Read.All")),
+                        client.getScopes());
+            }
+        }
+    }
+
+    @Test
     void usesTenantObjectIdAndOnlyMapsRecognizedApplicationRoles() {
         var configuration = new EntraSecurityConfiguration(TENANT, new LoginRestrictionConfiguration());
         var authorized = configuration.authorize(identity(TENANT, List.of("SysadminAnywhere.Admin", "ignored")));

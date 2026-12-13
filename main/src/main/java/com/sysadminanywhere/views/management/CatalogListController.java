@@ -4,6 +4,9 @@ import com.sysadminanywhere.common.directory.dto.DirectorySearchResult.Entry;
 import com.sysadminanywhere.security.AuthenticatedUser;
 import com.sysadminanywhere.security.UiAuthorization;
 import com.sysadminanywhere.service.DirectoryBrowseService.CatalogAdapter;
+import com.sysadminanywhere.service.DirectoryBrowseService.EntraCatalog;
+import org.springframework.security.access.AccessDeniedException;
+import java.util.UUID;
 import com.sysadminanywhere.service.DirectoryBrowseService.LdapCatalog;
 import com.sysadminanywhere.service.LocaleService;
 import com.vaadin.flow.component.button.Button;
@@ -20,6 +23,8 @@ import org.springframework.context.MessageSource;
 import org.springframework.security.oauth2.core.OAuth2AuthorizationException;
 import org.springframework.web.client.RestClientException;
 
+import java.util.List;
+import java.util.Map;
 import java.net.URI;
 
 public final class CatalogListController {
@@ -31,6 +36,7 @@ public final class CatalogListController {
     private final TextField search;
     private final DirectoryList list;
     private final Span status = new Span();
+    private final Span detailsError = new Span();
     private final Grid<Entry> entries = new Grid<>();
     private final Button nextPage;
     private final VerticalLayout membership = new VerticalLayout();
@@ -115,7 +121,7 @@ public final class CatalogListController {
             Entry entry = entries.asSingleSelect().getValue();
             if (entry == null) return;
             if (ldap != null && "freeipa".equals(ldap.provider())) actions.openFreeIpaDetails();
-            else openSummary(entry, entra);
+            else openDetails(entry, actions);
         });
         details.setEnabled(false);
         entries.asSingleSelect().addValueChangeListener(event -> details.setEnabled(event.getValue() != null));
@@ -124,6 +130,12 @@ public final class CatalogListController {
             entries.select(event.getItem());
             details.click();
         });
+        if (entra || "openldap".equals(ldap.provider())) {
+            detailsError.getElement().setAttribute("role", "alert");
+            detailsError.setVisible(false);
+            list.add(detailsError);
+            entries.asSingleSelect().addValueChangeListener(event -> detailsError.setVisible(false));
+        }
         if (actions != null) list.add(actions);
         if (groups) list.add(membership);
         list.addAttachListener(event -> search());
@@ -134,16 +146,73 @@ public final class CatalogListController {
         return disabled ? "freeipa.disabled" : "freeipa.enabled";
     }
 
-    private void openSummary(Entry entry, boolean entra) {
-        var dialog = new Dialog();
-        dialog.setHeaderTitle(text("common.details"));
+    private void openDetails(Entry entry, LdapDirectoryActions actions) {
+        detailsError.setVisible(false);
+        try {
+            var fields = adapter.details(groups, entry.name());
+            if (fields == null || fields.isEmpty()) {
+                detailsError.setText(text("catalog.missing"));
+                detailsError.setVisible(true);
+                return;
+            }
+            var dialog = new Dialog();
+            dialog.setHeaderTitle(text("common.details") + " — " + entry.name());
+            dialog.setWidth("min(40rem, 95vw)");
+            dialog.add(cardFields(fields));
+            dialog.getFooter().add(new Button(text("common.close"), event -> dialog.close()));
+            if (actions != null) actions.addEditAction(dialog, entry);
+            if (adapter instanceof EntraCatalog cloud && cloud.graph().canEdit(groups)) {
+                var error = new Span();
+                error.getElement().setAttribute("role", "alert");
+                error.addClassName("dialog-save-error");
+                error.setVisible(false);
+                dialog.add(error);
+                dialog.getFooter().add(DirectoryEditor.editButton(text("common.edit"), () -> {
+                    try {
+                        var profile = cloud.graph().editable(groups, UUID.fromString(entry.name()));
+                        var editor = EntraEntryEditor.build(cloud, profile, key -> text(key), this::search);
+                        dialog.close();
+                        editor.open();
+                    } catch (AccessDeniedException ex) {
+                        error.setText(text("entra.edit_unavailable"));
+                        error.setVisible(true);
+                    } catch (RestClientException | OAuth2AuthorizationException ex) {
+                        error.setText(text(adapter.errorKey(ex)));
+                        error.setVisible(true);
+                    }
+                }));
+            }
+            dialog.open();
+        } catch (RestClientException | OAuth2AuthorizationException exception) {
+            detailsError.setText(text(adapter.errorKey(exception)));
+            detailsError.setVisible(true);
+        }
+    }
+
+    VerticalLayout cardFields(Map<String, List<String>> attributes) {
         var fields = new VerticalLayout();
-        fields.add(field(entra ? "common.id" : groups ? "common.cn" : "catalog.login", entry.name()));
-        if (entra || !groups) fields.add(field("catalog.display_name", entry.displayName()));
-        fields.add(field(groups ? "common.description" : entra ? "entra.sign_in_name" : "catalog.email", entry.detail()));
-        dialog.add(fields);
-        dialog.getFooter().add(new Button(text("common.close"), event -> dialog.close()));
-        dialog.open();
+        for (String attribute : List.of("displayName", "userPrincipalName", "givenName", "surname", "cn", "uid", "sn", "mail", "description", "uidNumber",
+                "gidNumber", "homeDirectory", "dn", "objectClass", "id")) {
+            String label = switch (attribute) {
+                case "id" -> "common.id";
+                case "userPrincipalName" -> "entra.sign_in_name";
+                case "displayName" -> "catalog.display_name";
+                case "givenName" -> "catalog.given_name";
+                case "surname" -> "catalog.surname";
+                case "cn" -> "openldap.common_name";
+                case "uid" -> "openldap.uid";
+                case "sn" -> "catalog.surname";
+                case "mail" -> "catalog.email";
+                case "description" -> "common.description";
+                case "uidNumber" -> "openldap.uid_number";
+                case "gidNumber" -> "openldap.gid_number";
+                case "homeDirectory" -> "openldap.home_directory";
+                case "dn" -> "openldap.dn";
+                default -> "openldap.schema_classes";
+            };
+            for (String value : attributes.getOrDefault(attribute, List.of())) fields.add(field(label, value));
+        }
+        return fields;
     }
 
     private TextField field(String key, String value) {
