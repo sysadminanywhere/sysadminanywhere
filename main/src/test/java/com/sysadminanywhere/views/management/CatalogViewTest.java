@@ -61,7 +61,7 @@ class CatalogViewTest {
                         "test", null, AuthorityUtils.createAuthorityList(admin ? "ROLE_ADMIN" : "ROLE_READER")));
                 for (boolean groups : List.of(false, true)) {
                     var view = new CatalogListController(groups, adapter, mock(AuthenticatedUser.class), messages, locale);
-                    assertEquals(admin && !groups && provider == DirectoryProvider.FREEIPA ? 2 : 1,
+                    assertEquals(admin && !groups && provider != DirectoryProvider.ENTRA_ID ? 2 : 1,
                             view.menu().getItems().size());
                     String title = messages.getMessage("common.details", null, language);
                     var button = children(view.list()).filter(Button.class::isInstance).map(Button.class::cast)
@@ -125,14 +125,14 @@ class CatalogViewTest {
         var client = mock(LdapCatalogClient.class);
         var visible = new Entry("visible", "First", "", null);
         var restricted = new Entry("restricted", "Second", "", null);
-        when(client.groups(key, "")).thenReturn(new DirectorySearchResult(List.of(visible, restricted), true));
+        when(client.groups(key, "", 1000)).thenReturn(new DirectorySearchResult(List.of(visible, restricted), true));
         when(client.members(key, "visible")).thenReturn(List.of("alice"));
         when(client.members(key, "restricted")).thenThrow(HttpClientErrorException.create(
                 HttpStatus.FORBIDDEN, "", HttpHeaders.EMPTY, null, null));
         var view = list(true, new DirectoryBrowseService.LdapCatalog(client, key));
         button(view, "Search").click();
         assertTrue(children(view).filter(Span.class::isInstance).map(Span.class::cast)
-                .anyMatch(span -> span.getText().contains("100")));
+                .anyMatch(span -> span.getText().contains("Refine")));
         var groups = grid(view, 0);
         groups.select(visible);
         assertEquals("alice", grid(view, 1).getListDataView().getItem(0).name());
@@ -142,6 +142,33 @@ class CatalogViewTest {
                 .anyMatch(span -> span.getText().startsWith("Access denied")));
         button(view, "Search").click();
         assertTrue(groups.getSelectedItems().isEmpty());
+    }
+
+    @Test
+    void ldapPagingKeepsOneSearchSnapshotAndRefreshesOnNewQuery() {
+        var client = mock(LdapCatalogClient.class);
+        var rows = java.util.stream.IntStream.range(0, 201)
+                .mapToObj(i -> new Entry("login" + i, "Alex", "", null)).toList();
+        when(client.users("openldap", "", 1000)).thenReturn(new DirectorySearchResult(rows, false),
+                new DirectorySearchResult(List.of(), false));
+        var view = list(false, new DirectoryBrowseService.LdapCatalog(client, "openldap"));
+        var users = grid(view, 0);
+        button(view, "Search").click();
+        assertEquals(100, users.getListDataView().getItemCount());
+        users.select(rows.getFirst());
+        button(view, "Next page").click();
+        assertTrue(users.getSelectedItems().isEmpty());
+        assertEquals("login100", users.getListDataView().getItem(0).name());
+        button(view, "Next page").click();
+        assertEquals(1, users.getListDataView().getItemCount());
+        assertFalse(button(view, "Next page").isVisible());
+        button(view, "Previous page").click();
+        assertEquals("login100", users.getListDataView().getItem(0).name());
+        verify(client).users("openldap", "", 1000);
+        button(view, "Search").click();
+        assertEquals(0, users.getListDataView().getItemCount());
+        assertFalse(button(view, "Previous page").isVisible());
+        assertFalse(button(view, "Next page").isVisible());
     }
 
     private static Stream<Component> children(Component parent) {

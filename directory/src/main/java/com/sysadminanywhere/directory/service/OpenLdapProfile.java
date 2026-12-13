@@ -242,6 +242,20 @@ public final class OpenLdapProfile {
         return request;
     }
 
+    String userMembershipValue(String attribute, Entry user) throws LdapException {
+        if (!objectClass(user, userObjectClass)) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "LDAP user is missing or not visible");
+        }
+        if ("memberUid".equals(attribute)) {
+            var uid = user.get("uid");
+            if (uid == null || uid.size() != 1) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "POSIX membership requires a single visible uid");
+            }
+            return validateGroupMember(attribute, uid.getString(), true);
+        }
+        return validateGroupMember(attribute, user.getDn().getName(), true);
+    }
+
     String validateGroupMember(String attribute, String member, boolean add) {
         if (member == null || member.isBlank() || member.length() > 2048 || member.chars().anyMatch(Character::isISOControl)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid LDAP member");

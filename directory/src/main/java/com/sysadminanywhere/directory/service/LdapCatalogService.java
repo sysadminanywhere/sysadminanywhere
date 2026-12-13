@@ -13,6 +13,8 @@ import org.apache.directory.api.ldap.model.entry.DefaultEntry;
 import org.apache.directory.api.ldap.model.entry.DefaultModification;
 import org.apache.directory.api.ldap.model.entry.ModificationOperation;
 import org.apache.directory.api.ldap.model.entry.Entry;
+import org.apache.directory.api.ldap.model.message.controls.PagedResults;
+import org.apache.directory.api.ldap.model.message.controls.PagedResultsImpl;
 import org.apache.directory.api.ldap.model.entry.Value;
 import org.apache.directory.api.ldap.model.exception.LdapException;
 import org.apache.directory.api.ldap.model.exception.LdapInvalidDnException;
@@ -83,24 +85,24 @@ public class LdapCatalogService {
         });
     }
 
-    public DirectorySearchResult users(String query) {
+    public DirectorySearchResult users(String query, int limit) {
         String term = searchTerm(query);
         String objectClass = openLdap.enabled() ? openLdap.userObjectClass() : "posixAccount";
         String login = openLdap.enabled() ? openLdap.loginAttribute() : "uid";
         String filter = "(&(objectClass=" + objectClass + ")(|(" + login + "=" + term + ")(cn=" + term
                 + ")(mail=" + term + ")))";
         return search(openLdap.enabled() ? openLdap.usersDn() : freeIpa.usersDn(), filter, login, "cn", "mail",
-                freeIpa.enabled());
+                freeIpa.enabled(), limit);
     }
 
-    public DirectorySearchResult groups(String query) {
+    public DirectorySearchResult groups(String query, int limit) {
         String term = searchTerm(query);
         String groupClass = openLdap.enabled()
                 ? "(|(objectClass=groupOfNames)(objectClass=groupOfUniqueNames)(objectClass=posixGroup))"
                 : "(objectClass=groupOfNames)";
         String filter = "(&" + groupClass + "(|(cn=" + term + ")(description=" + term + ")))";
         return search(openLdap.enabled() ? openLdap.groupsDn() : freeIpa.groupsDn(), filter,
-                "cn", "cn", "description", false);
+                "cn", "cn", "description", false, limit);
     }
 
     public List<String> groupMembers(String group) {
@@ -699,7 +701,18 @@ public class LdapCatalogService {
         return entry;
     }
 
+    public void changeOpenLdapUserMember(String group, String login, boolean add) {
+        if (login == null || login.isBlank() || login.length() > 256 || login.chars().anyMatch(Character::isISOControl)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid LDAP login");
+        }
+        changeOpenLdapGroupMember(group, login, add, true);
+    }
+
     public void changeOpenLdapGroupMember(String group, String member, boolean add) {
+        changeOpenLdapGroupMember(group, member, add, false);
+    }
+
+    private void changeOpenLdapGroupMember(String group, String member, boolean add, boolean byLogin) {
         ensureOpenLdap();
         validateOpenLdapGroupName(group);
         ldapService.executeAsCatalogUser(connection -> {
@@ -709,7 +722,13 @@ public class LdapCatalogService {
             if (attribute == null) {
                 throw new ResponseStatusException(HttpStatus.NOT_FOUND, "LDAP group not found");
             }
-            String value = openLdap.validateGroupMember(attribute, member, add);
+            String value;
+            if (byLogin) {
+                var user = connection.lookup(openLdap.userDn(member), "objectClass", "uid");
+                value = openLdap.userMembershipValue(attribute, user);
+            } else {
+                value = openLdap.validateGroupMember(attribute, member, add);
+            }
             if (add && !attribute.equals("memberUid") && groupDn.equals(new Dn(value))) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "A group cannot contain itself");
             }
@@ -746,36 +765,58 @@ public class LdapCatalogService {
         }
     }
 
-    private DirectorySearchResult search(Dn base, String filter, String name, String displayName, String detail, boolean account) {
+    private DirectorySearchResult search(Dn base, String filter, String name, String displayName, String detail, boolean account, int limit) {
+        if (limit < 1 || limit > 1000) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Search limit must be between 1 and 1000");
+        }
         return ldapService.executeAsCatalogUser(connection -> {
             SearchRequest request = new SearchRequestImpl();
             request.setBase(base);
             request.setScope(SearchScope.ONELEVEL);
             request.setFilter(filter);
-            request.setSizeLimit(SEARCH_LIMIT + 1L);
+            request.setSizeLimit(limit + 1L);
             request.setTimeLimit(10);
             request.addAttributes(name, detail);
             if (!name.equals(displayName)) request.addAttributes(displayName);
             if (account) request.addAttributes("nsAccountLock");
 
             List<DirectorySearchResult.Entry> entries = new ArrayList<>();
-            try (var cursor = connection.search(request)) {
-                while (cursor.next()) {
-                    if (cursor.get() instanceof SearchResultEntry result) {
-                        Entry entry = result.getEntry();
-                        Boolean disabled = account ? accountDisabled(text(entry, "nsAccountLock")) : null;
-                        entries.add(new DirectorySearchResult.Entry(text(entry, name), text(entry, displayName),
-                                text(entry, detail), disabled));
+            var paging = new PagedResultsImpl();
+            paging.setSize(SEARCH_LIMIT);
+            paging.setCritical(false);
+            if (limit > SEARCH_LIMIT) request.addControl(paging);
+            boolean partial;
+            int reads = 0;
+            do {
+                int before = entries.size();
+                try (var cursor = connection.search(request)) {
+                    while (cursor.next()) {
+                        if (cursor.get() instanceof SearchResultEntry result) {
+                            Entry entry = result.getEntry();
+                            Boolean disabled = account ? accountDisabled(text(entry, "nsAccountLock")) : null;
+                            entries.add(new DirectorySearchResult.Entry(text(entry, name), text(entry, displayName),
+                                    text(entry, detail), disabled));
+                        }
                     }
+                    var done = cursor.getSearchResultDone();
+                    var code = done.getLdapResult().getResultCode();
+                    if (code != ResultCodeEnum.SUCCESS && code != ResultCodeEnum.SIZE_LIMIT_EXCEEDED) {
+                        throw new IllegalStateException("LDAP search failed: " + code);
+                    }
+                    var response = (PagedResults) done.getControl(PagedResults.OID);
+                    byte[] cookie = response == null ? null : response.getCookie();
+                    boolean more = cookie != null && cookie.length > 0;
+                    partial = code == ResultCodeEnum.SIZE_LIMIT_EXCEEDED || entries.size() > limit;
+                    if (partial || !more) break;
+                    if (entries.size() >= limit || entries.size() == before || ++reads >= 20) {
+                        partial = true;
+                        break;
+                    }
+                    paging.setCookie(cookie);
                 }
-                ResultCodeEnum code = cursor.getSearchResultDone().getLdapResult().getResultCode();
-                if (code != ResultCodeEnum.SUCCESS && code != ResultCodeEnum.SIZE_LIMIT_EXCEEDED) {
-                    throw new IllegalStateException("LDAP search failed: " + code);
-                }
-                entries.sort(Comparator.comparing(DirectorySearchResult.Entry::name, String.CASE_INSENSITIVE_ORDER));
-                return new DirectorySearchResult(entries.stream().limit(SEARCH_LIMIT).toList(),
-                        entries.size() > SEARCH_LIMIT || code == ResultCodeEnum.SIZE_LIMIT_EXCEEDED);
-            }
+            } while (true);
+            entries.sort(Comparator.comparing(DirectorySearchResult.Entry::name, String.CASE_INSENSITIVE_ORDER));
+            return new DirectorySearchResult(entries.stream().limit(limit).toList(), partial);
         });
     }
 

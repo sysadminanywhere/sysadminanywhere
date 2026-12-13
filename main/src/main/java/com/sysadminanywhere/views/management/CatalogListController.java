@@ -24,7 +24,7 @@ import java.net.URI;
 
 public final class CatalogListController {
     private final boolean groups;
-    private final FreeIpaBulkAccounts bulk;
+    private final LdapBulkAccounts bulk;
     private final CatalogAdapter adapter;
     private final MessageSource messages;
     private final LocaleService locale;
@@ -39,6 +39,8 @@ public final class CatalogListController {
     private final Grid<Entry> members = new Grid<>();
     private final Button nextMembers;
     private String activeSearch = "";
+    private final CatalogSnapshot searchSnapshot = new CatalogSnapshot();
+    private final CatalogSnapshot memberSnapshot = new CatalogSnapshot();
     private final CatalogPages pages = new CatalogPages();
     private final CatalogPages memberPages = new CatalogPages();
     private final Button previousPage;
@@ -66,8 +68,8 @@ public final class CatalogListController {
         nextPage.setVisible(false);
         filters.addAction(nextPage);
         entries.getElement().setAttribute("aria-label", text(groups ? "main_layout.groups" : "main_layout.users"));
-        bulk = !groups && ldap != null && "freeipa".equals(ldap.provider()) && UiAuthorization.isAdmin()
-                ? new FreeIpaBulkAccounts(entries, ldap.client(), this::text, this::search) : null;
+        bulk = !groups && ldap != null && UiAuthorization.isAdmin()
+                ? new LdapBulkAccounts(entries, ldap.client(), ldap.provider(), this::text, this::search) : null;
         DirectoryList.configureGrid(entries, groups, text(entra ? "common.name" : groups ? "common.cn" : "catalog.login"), entra ? Entry::displayName : Entry::name,
                 Entry::disabled);
         if (!groups && !entra) {
@@ -175,14 +177,16 @@ public final class CatalogListController {
     }
 
     private void search() {
-        if (bulk != null) bulk.reset();
         activeSearch = search.getValue();
         load(null);
     }
 
     private void load(URI page) {
         try {
-            var result = adapter.search(groups, activeSearch, page);
+            var result = adapter instanceof LdapCatalog
+                    ? searchSnapshot.page(page, () -> adapter.search(groups, activeSearch, null))
+                    : adapter.search(groups, activeSearch, page);
+            if (bulk != null) bulk.reset();
             entries.deselectAll();
             entries.setItems(result.entries());
             pages.loaded(page, result.next());
@@ -192,6 +196,7 @@ public final class CatalogListController {
                     : result.entries().isEmpty() ? text("catalog.no_results") : "");
         } catch (RestClientException | OAuth2AuthorizationException exception) {
             if (page == null) {
+                if (bulk != null) bulk.reset();
                 entries.deselectAll();
                 entries.setItems();
                 pages.loaded(null, null);
@@ -205,6 +210,7 @@ public final class CatalogListController {
     private void loadMembers(Entry group, URI page) {
         membership.setVisible(group != null);
         if (group == null) {
+            memberSnapshot.clear();
             members.deselectAll();
             members.setItems();
             memberPages.loaded(null, null);
@@ -218,7 +224,9 @@ public final class CatalogListController {
         memberTitle.setText(title);
         members.getElement().setAttribute("aria-label", title);
         try {
-            var result = adapter.members(group.name(), page);
+            var result = adapter instanceof LdapCatalog
+                    ? memberSnapshot.page(page, () -> adapter.members(group.name(), null))
+                    : adapter.members(group.name(), page);
             members.deselectAll();
             members.setItems(result.entries());
             memberPages.loaded(page, result.next());

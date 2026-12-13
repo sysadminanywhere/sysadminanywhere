@@ -63,7 +63,7 @@ public class DirectoryBrowseService {
     public record LdapCatalog(LdapCatalogClient client, String provider) implements CatalogAdapter {
         @Override
         public CatalogPage search(boolean groups, String query, URI next) {
-            var result = groups ? client.groups(provider, query) : client.users(provider, query);
+            var result = groups ? client.groups(provider, query, 1000) : client.users(provider, query, 1000);
             return new CatalogPage(result.entries(), null, result.limitReached());
         }
 

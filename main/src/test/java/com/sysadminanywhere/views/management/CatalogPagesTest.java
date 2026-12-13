@@ -69,12 +69,27 @@ class CatalogPagesTest {
         doThrow(error(HttpStatus.FORBIDDEN)).when(client).setDisabled("denied", true);
         doThrow(new org.springframework.web.client.RestClientException("timeout"))
                 .when(client).setDisabled("unknown", true);
-        var results = FreeIpaBulkAccounts.apply(client, List.of("denied", "ok", "ok", "unknown", "later"), true);
+        var results = LdapBulkAccounts.apply("freeipa", List.of("denied", "ok", "ok", "unknown", "later"),
+                name -> client.setDisabled(name, true));
         assertEquals(List.of("freeipa.write_denied", "freeipa.write_done", "freeipa.write_error",
                 "catalog.not_attempted"), List.copyOf(results.values()));
+        assertEquals(List.of("denied"), LdapBulkAccounts.rejectedNames("freeipa", results));
         verify(client).setDisabled("ok", true);
         verify(client).setDisabled("unknown", true);
         verify(client, never()).setDisabled("later", true);
+    }
+
+    @Test
+    void membershipRetryExcludesSuccessThrottledAndUnattemptedRows() {
+        var client = mock(LdapCatalogClient.class);
+        doThrow(error(HttpStatus.CONFLICT)).when(client).changeUserMember("openldap", "staff", "last", false);
+        doThrow(error(HttpStatus.TOO_MANY_REQUESTS)).when(client).changeUserMember("openldap", "staff", "busy", false);
+        var results = LdapBulkAccounts.apply("openldap", List.of("first", "last", "busy", "later"),
+                name -> client.changeUserMember("openldap", "staff", name, false));
+        assertEquals(List.of("openldap.write_done", "openldap.write_rejected", "catalog.throttled",
+                "catalog.not_attempted"), List.copyOf(results.values()));
+        assertEquals(List.of("last"), LdapBulkAccounts.rejectedNames("openldap", results));
+        verify(client, never()).changeUserMember("openldap", "staff", "later", false);
     }
 
     private static HttpClientErrorException error(HttpStatus status) {

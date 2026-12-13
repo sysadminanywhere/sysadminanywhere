@@ -49,6 +49,7 @@ public class SecurityConfig {
                         auth.dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                                 .requestMatchers(HttpMethod.POST, "/api/openldap/groups", "/api/openldap/users", "/api/openldap/organizational-units").hasRole("ADMIN")
                                 .requestMatchers(HttpMethod.PUT, "/api/openldap/groups/members",
+                                        "/api/openldap/groups/user-members",
                                         "/api/openldap/groups/description", "/api/openldap/organizational-units/description",
                                         "/api/openldap/users/attributes", "/api/openldap/organizational-units/location",
                                         "/api/openldap/users/password-policy", "/api/openldap/users/account-lock",

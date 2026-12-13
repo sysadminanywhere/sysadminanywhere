@@ -361,6 +361,14 @@ public class FreeIpaController {
         admin.setDisabled(actor, username, disabled);
     }
 
+    @PutMapping("/groups/user-members")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @PreAuthorize("hasRole('ADMIN')")
+    public void changeUserMember(Authentication actor, @RequestParam String group, @RequestParam String login,
+                                 @RequestParam boolean add) {
+        admin.changeUserMember(actor, group, login, add);
+    }
+
     @PutMapping("/groups/members")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @PreAuthorize("hasRole('ADMIN')")

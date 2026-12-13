@@ -38,13 +38,15 @@ public class LdapCatalogController {
     }
 
     @GetMapping({"/api/freeipa/users", "/api/openldap/users"})
-    public DirectorySearchResult users(@RequestParam(defaultValue = "") String query) {
-        return directory.users(query);
+    public DirectorySearchResult users(@RequestParam(defaultValue = "") String query,
+                                       @RequestParam(defaultValue = "100") int limit) {
+        return directory.users(query, limit);
     }
 
     @GetMapping({"/api/freeipa/groups", "/api/openldap/groups"})
-    public DirectorySearchResult groups(@RequestParam(defaultValue = "") String query) {
-        return directory.groups(query);
+    public DirectorySearchResult groups(@RequestParam(defaultValue = "") String query,
+                                       @RequestParam(defaultValue = "100") int limit) {
+        return directory.groups(query, limit);
     }
 
     @GetMapping({"/api/freeipa/groups/members", "/api/openldap/groups/members"})
@@ -196,6 +198,12 @@ public class LdapCatalogController {
     public void updateOpenLdapGroupDescription(@RequestParam String group, @RequestBody OpenLdapDescriptionDto request)
             throws LdapException {
         directory.updateOpenLdapGroupDescription(group, request.description());
+    }
+
+    @PutMapping("/api/openldap/groups/user-members")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void changeUserMember(@RequestParam String group, @RequestParam String login, @RequestParam boolean add) {
+        directory.changeOpenLdapUserMember(group, login, add);
     }
 
     @PutMapping("/api/openldap/groups/members")

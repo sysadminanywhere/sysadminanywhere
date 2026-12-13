@@ -23,9 +23,13 @@ Every AD login has read access. Direct members of the domain's `Domain Admins` g
 
 If an inventory scan reports `ConnectException` for `DIRECTORY_SERVICE`, Directory is unavailable at the configured address (for local runs, normally `http://localhost:8081`). Start Directory or correct the URL. Inventory retries temporary connection failures; the number of attempts and delay are controlled by `DIRECTORY_AUTH_MAX_ATTEMPTS` and `DIRECTORY_AUTH_RETRY_DELAY_MS`.
 
-In FreeIPA, OpenLDAP and Microsoft Entra ID, open **Management → Users** or **Groups**. Select a row and click **Details**, or double-click the row. FreeIPA loads the full entry from the directory. OpenLDAP and Entra ID show a summary of the listed fields. Select a group to view direct members. Entra ID supports previous and next pages for both results and members. Refine the query if LDAP limits results.
+In FreeIPA, OpenLDAP and Microsoft Entra ID, open **Management → Users** or **Groups**. Select a row and click **Details**, or double-click the row. FreeIPA loads the full entry from the directory. OpenLDAP and Entra ID show a summary of the listed fields. Select a group to view direct members. Entra ID supports previous and next pages for both results and members. FreeIPA and OpenLDAP show search results and direct members in pages of 100 rows. Search retrieves up to 1,000 entries. Refine the query if the results are incomplete. Changing pages clears the user selection. Run the search again to retrieve current data.
 
 In FreeIPA, administrators with directory permissions can select users with checkboxes and enable or disable them from the **⋯** menu. Review the names before confirming and check the result for each account afterwards. A new search clears selection. **No data** means the account state is unknown. If a change could not be confirmed, check the account before retrying.
+
+In FreeIPA and OpenLDAP, administrators can select users, open **⋯**, and add them to or remove them from a group. Enter the target group name and review the selection before confirming. This affects direct membership only. A nested group may still grant access. OpenLDAP POSIX groups require one readable `uid` value per selected user. The schema may prevent removing the last member.
+
+**Retry rejected changes** asks for confirmation again for explicitly rejected entries only. If the response was lost or processing stopped, check the records first. Successful and skipped operations are excluded from the retry.
 
 In OpenLDAP, editing entries and membership depends on the schema, role and LDAP permissions. Entra ID is read-only. The following sections describe Active Directory mode.
 

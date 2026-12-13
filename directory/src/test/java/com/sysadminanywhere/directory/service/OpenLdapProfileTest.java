@@ -7,6 +7,10 @@ import com.sysadminanywhere.common.directory.dto.OpenLdapOuDto;
 import com.sysadminanywhere.common.directory.dto.OpenLdapUserDto;
 import org.apache.directory.api.ldap.model.entry.DefaultEntry;
 import org.apache.directory.api.ldap.model.name.Dn;
+import org.apache.directory.api.ldap.model.message.ModifyRequest;
+import org.apache.directory.api.ldap.model.message.ModifyResponseImpl;
+import org.apache.directory.api.ldap.model.message.ResultCodeEnum;
+import org.apache.directory.api.ldap.model.entry.ModificationOperation;
 import org.apache.directory.ldap.client.api.LdapConnection;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.authentication.BadCredentialsException;
@@ -21,6 +25,58 @@ import static org.mockito.Mockito.when;
 import static org.mockito.ArgumentMatchers.any;
 
 class OpenLdapProfileTest {
+    @Test
+    void removesOnlyDirectLinkAndReportsLastMemberConflict() throws Exception {
+        var profile = new OpenLdapProfile(DirectoryProvider.OPENLDAP, PEOPLE, GROUPS, "uid",
+                "inetOrgPerson", "", "", "", "", true, true);
+        var connection = mock(LdapConnection.class);
+        var group = profile.groupDn("staff");
+        var user = profile.userDn("sam");
+        when(connection.lookup(group, "objectClass")).thenReturn(new DefaultEntry(group,
+                "objectClass: groupOfUniqueNames"));
+        when(connection.lookup(user, "objectClass", "uid")).thenReturn(new DefaultEntry(user,
+                "objectClass: inetOrgPerson", "uid: sam"));
+        var result = new ModifyResponseImpl();
+        result.getLdapResult().setResultCode(ResultCodeEnum.OBJECT_CLASS_VIOLATION);
+        when(connection.modify(any(ModifyRequest.class))).thenReturn(result);
+        var ldap = mock(LdapService.class);
+        when(ldap.executeAsCatalogUser(any())).thenAnswer(call ->
+                call.<LdapService.LdapConnectionOperation<?>>getArgument(0).execute(connection));
+        var catalog = new LdapCatalogService(mock(FreeIpaProfile.class), profile, ldap);
+        var failure = assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> catalog.changeOpenLdapUserMember("staff", "sam", false));
+        assertEquals(409, failure.getStatusCode().value());
+        var request = org.mockito.ArgumentCaptor.forClass(ModifyRequest.class);
+        org.mockito.Mockito.verify(connection).modify(request.capture());
+        assertEquals(group, request.getValue().getName());
+        var modifications = request.getValue().getModifications();
+        assertEquals(1, modifications.size());
+        var modification = modifications.iterator().next();
+        assertEquals(ModificationOperation.REMOVE_ATTRIBUTE, modification.getOperation());
+        assertEquals("uniqueMember", modification.getAttribute().getUpId());
+        assertEquals(user, new Dn(modification.getAttribute().getString()));
+    }
+
+    @Test
+    void membershipUsesActualUidForPosixAndEntryDnForOtherSchemas() throws Exception {
+        var profile = new OpenLdapProfile(DirectoryProvider.OPENLDAP, PEOPLE, GROUPS, "cn",
+                "inetOrgPerson", "", "", "", "", true, true);
+        var user = new DefaultEntry(profile.userDn("Smith, Sam"), "objectClass: inetOrgPerson", "uid: sam");
+        assertEquals("sam", profile.userMembershipValue("memberUid", user));
+        for (String attribute : List.of("member", "uniqueMember")) {
+            assertEquals(new LdapName(user.getDn().getName()),
+                    new LdapName(profile.userMembershipValue(attribute, user)));
+        }
+        user.add("uid", "other");
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> profile.userMembershipValue("memberUid", user));
+        user.removeAttributes("uid");
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> profile.userMembershipValue("memberUid", user));
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> profile.userMembershipValue("member", null));
+    }
+
     private static final String PEOPLE = "ou=people,dc=example,dc=test";
     private static final String GROUPS = "ou=groups,dc=example,dc=test";
     private static final String READERS = "cn=readers," + GROUPS;

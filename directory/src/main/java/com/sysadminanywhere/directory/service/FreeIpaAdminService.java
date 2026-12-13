@@ -657,6 +657,10 @@ public class FreeIpaAdminService {
         log.info("FreeIPA {} by {} for {}", method, actor.getName(), uid);
     }
 
+    public void changeUserMember(Authentication actor, String group, String login, boolean add) {
+        changeMember(actor, groupName(group), userName(login), "user", add);
+    }
+
     public void addMember(Authentication actor, String group, String member, boolean nestedGroup) {
         String type = nestedGroup ? "group" : "user";
         changeMember(actor, groupName(group), nestedGroup ? groupName(member) : userName(member), type, true);

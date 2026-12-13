@@ -17,8 +17,8 @@ Sysadmin Anywhere is a Spring Boot and Vaadin application. Set one directory pro
 | Provider | Available workspace |
 | --- | --- |
 | Microsoft Active Directory (default) | Directory administration, domain and security audit, Windows inventory, incidents, reports and integrations |
-| FreeIPA | Search users and groups and view direct members. Administrators with FreeIPA permissions can enable or disable individual or selected accounts and change direct group membership. |
-| OpenLDAP | Search for users and groups, view schemas, and manage entries and direct group membership with delegated LDAP access. |
+| FreeIPA | Search users and groups and view direct members. Administrators with FreeIPA permissions can enable or disable individual or selected accounts and change direct group membership for selected users. |
+| OpenLDAP | Search for users and groups, view schemas, and manage entries and direct group membership for selected users with delegated LDAP access. |
 | Microsoft Entra ID | Microsoft sign-in and read-only browsing of users, groups and direct members through Microsoft Graph. |
 
 See [Environment configuration](#environment-configuration) to choose a provider.
@@ -282,7 +282,7 @@ LDAP login now grants `ROLE_READER` by default. A direct member of `CN=Domain Ad
 
 #### FreeIPA
 
-Choose `DIRECTORY_PROVIDER=FREEIPA` in `docker/prod/.env` to sign in with an existing FreeIPA account. The application opens the FreeIPA users and groups workspace, where both roles can search the directory and view direct group members. Searches display up to 100 matches and prompt users to narrow the query when more results are available.
+Choose `DIRECTORY_PROVIDER=FREEIPA` in `docker/prod/.env` to sign in with an existing FreeIPA account. The application opens the FreeIPA users and groups workspace, where both roles can search the directory and view direct group members. FreeIPA and OpenLDAP show up to 100 rows per page. The UI requests up to 1,000 matches and flags incomplete results. The users and groups search APIs accept an optional `limit` from 1 to 1,000 (default 100). Check `limitReached` before treating the returned entries as complete. Changing pages clears bulk selection.
 
 ```dotenv
 DIRECTORY_PROVIDER=FREEIPA

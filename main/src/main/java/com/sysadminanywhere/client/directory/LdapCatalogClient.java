@@ -210,10 +210,10 @@ public interface LdapCatalogClient {
     void deletePasswordPolicy(@RequestParam String name);
 
     @GetExchange("/api/{provider}/users")
-    DirectorySearchResult users(@PathVariable String provider, @RequestParam String query);
+    DirectorySearchResult users(@PathVariable String provider, @RequestParam String query, @RequestParam int limit);
 
     @GetExchange("/api/{provider}/groups")
-    DirectorySearchResult groups(@PathVariable String provider, @RequestParam String query);
+    DirectorySearchResult groups(@PathVariable String provider, @RequestParam String query, @RequestParam int limit);
 
     @GetExchange("/api/{provider}/groups/members")
     List<String> members(@PathVariable String provider, @RequestParam String group);
@@ -251,6 +251,10 @@ public interface LdapCatalogClient {
 
     @PutExchange("/api/freeipa/users/status")
     void setDisabled(@RequestParam String username, @RequestParam boolean disabled);
+
+    @PutExchange("/api/{provider}/groups/user-members")
+    void changeUserMember(@PathVariable String provider, @RequestParam String group,
+                          @RequestParam String login, @RequestParam boolean add);
 
     @PutExchange("/api/freeipa/groups/members")
     void addMember(@RequestParam String group, @RequestParam String member, @RequestParam boolean nestedGroup);
