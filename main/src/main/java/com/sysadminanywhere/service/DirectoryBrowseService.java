@@ -76,6 +76,9 @@ public class DirectoryBrowseService {
 
         @Override
         public String errorKey(RuntimeException exception) {
+            if (exception instanceof HttpClientErrorException.Unauthorized) return "catalog.session_expired";
+            if (exception instanceof HttpClientErrorException.Forbidden) return "catalog.access_denied";
+            if (exception instanceof HttpClientErrorException.TooManyRequests) return "catalog.throttled";
             return provider + ".read_error";
         }
     }

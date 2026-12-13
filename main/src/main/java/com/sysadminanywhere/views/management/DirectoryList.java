@@ -18,7 +18,7 @@ import com.vaadin.flow.data.renderer.ComponentRenderer;
 import com.vaadin.flow.theme.lumo.LumoUtility;
 
 import java.util.function.Function;
-import java.util.function.Predicate;
+
 
 public final class DirectoryList extends VerticalLayout {
     public DirectoryList(String filtersLabel, Filters filters, Component status, Component grid) {
@@ -27,13 +27,14 @@ public final class DirectoryList extends VerticalLayout {
     }
 
     public static <T> void configureGrid(Grid<T> grid, boolean groups, String header, Function<T, String> name,
-                                         Predicate<T> disabled) {
+                                         Function<T, Boolean> disabled) {
         grid.addThemeVariants(GridVariant.LUMO_ROW_STRIPES, GridVariant.LUMO_NO_BORDER);
         grid.addClassNames(LumoUtility.Border.TOP, LumoUtility.BorderColor.CONTRAST_10);
         grid.addColumn(new ComponentRenderer<>(entry -> {
             var icon = new SvgIcon(groups ? "icons/group.svg" : "icons/user.svg");
-            if (groups) icon.setColor("grey");
-            else icon.addClassName(disabled.test(entry) ? "disabled-object-icon" : "enabled-object-icon");
+            Boolean state = groups ? null : disabled.apply(entry);
+            if (state == null) icon.setColor("grey");
+            else icon.addClassName(state ? "disabled-object-icon" : "enabled-object-icon");
             var row = new HorizontalLayout(icon, new Span(name.apply(entry)));
             row.setAlignItems(FlexComponent.Alignment.CENTER);
             return row;

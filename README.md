@@ -6,7 +6,7 @@
 ![Java](https://img.shields.io/badge/java-21-orange)
 ![Spring Boot](https://img.shields.io/badge/spring%20boot-4-brightgreen)
 
-A self-hosted web application for managing Microsoft Active Directory, working with FreeIPA, and browsing OpenLDAP or Microsoft Entra ID.
+A self-hosted web application for managing Microsoft Active Directory, working with FreeIPA and OpenLDAP, and browsing Microsoft Entra ID.
 
 ![Sysadmin Screenshot](images/screen.png)
 
@@ -17,8 +17,8 @@ Sysadmin Anywhere is a Spring Boot and Vaadin application. Set one directory pro
 | Provider | Available workspace |
 | --- | --- |
 | Microsoft Active Directory (default) | Directory administration, domain and security audit, Windows inventory, incidents, reports and integrations |
-| FreeIPA | Search users and groups and view direct members. Administrators with FreeIPA permissions can enable or disable accounts and change direct group membership. |
-| OpenLDAP | Search for users and groups, view schemas, and manage direct group membership with delegated LDAP access. |
+| FreeIPA | Search users and groups and view direct members. Administrators with FreeIPA permissions can enable or disable individual or selected accounts and change direct group membership. |
+| OpenLDAP | Search for users and groups, view schemas, and manage entries and direct group membership with delegated LDAP access. |
 | Microsoft Entra ID | Microsoft sign-in and read-only browsing of users, groups and direct members through Microsoft Graph. |
 
 See [Environment configuration](#environment-configuration) to choose a provider.

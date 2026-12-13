@@ -79,7 +79,6 @@ final class LdapDirectoryActions extends VerticalLayout {
         boolean admin = UiAuthorization.isAdmin();
         canModify = freeIpa && admin;
         if (freeIpa) {
-            actions.add(new Button(text("freeipa.entry_details"), event -> openFreeIpaDetails()));
             if (admin) configureFreeIpaActions(tools, actions);
         } else {
             if (!groupTab) {
@@ -124,9 +123,9 @@ final class LdapDirectoryActions extends VerticalLayout {
         Button enable = new Button(text("freeipa.enable"), event -> changeAccount(false));
         Button disable = new Button(text("freeipa.disable"), event -> changeAccount(true));
         entries.asSingleSelect().addValueChangeListener(event -> {
-            boolean disabled = event.getValue() != null && Boolean.TRUE.equals(event.getValue().disabled());
-            enable.setVisible(disabled);
-            disable.setVisible(!disabled);
+            Boolean disabled = event.getValue() == null ? null : event.getValue().disabled();
+            enable.setVisible(!Boolean.FALSE.equals(disabled));
+            disable.setVisible(!Boolean.TRUE.equals(disabled));
         });
         actions.add(enable, disable, new Button(text("freeipa.password"), event -> resetPassword()),
                 new Button(text("freeipa.preserve_user"), event -> {
@@ -469,7 +468,7 @@ final class LdapDirectoryActions extends VerticalLayout {
         dialog.open();
     }
 
-    private void openFreeIpaDetails() {
+    void openFreeIpaDetails() {
         var entry = entries.asSingleSelect().getValue();
         if (entry != null) openFreeIpaDetails(entry, groupTab);
     }

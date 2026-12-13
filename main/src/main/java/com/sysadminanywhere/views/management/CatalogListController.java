@@ -2,10 +2,12 @@ package com.sysadminanywhere.views.management;
 
 import com.sysadminanywhere.common.directory.dto.DirectorySearchResult.Entry;
 import com.sysadminanywhere.security.AuthenticatedUser;
+import com.sysadminanywhere.security.UiAuthorization;
 import com.sysadminanywhere.service.DirectoryBrowseService.CatalogAdapter;
 import com.sysadminanywhere.service.DirectoryBrowseService.LdapCatalog;
 import com.sysadminanywhere.service.LocaleService;
 import com.vaadin.flow.component.button.Button;
+import com.vaadin.flow.component.dialog.Dialog;
 import com.vaadin.flow.component.grid.Grid;
 import com.vaadin.flow.component.grid.GridVariant;
 import com.vaadin.flow.component.html.H3;
@@ -22,6 +24,7 @@ import java.net.URI;
 
 public final class CatalogListController {
     private final boolean groups;
+    private final FreeIpaBulkAccounts bulk;
     private final CatalogAdapter adapter;
     private final MessageSource messages;
     private final LocaleService locale;
@@ -36,8 +39,10 @@ public final class CatalogListController {
     private final Grid<Entry> members = new Grid<>();
     private final Button nextMembers;
     private String activeSearch = "";
-    private URI next;
-    private URI memberNext;
+    private final CatalogPages pages = new CatalogPages();
+    private final CatalogPages memberPages = new CatalogPages();
+    private final Button previousPage;
+    private final Button previousMembers;
 
     public CatalogListController(boolean groups, CatalogAdapter adapter, AuthenticatedUser user,
                                  MessageSource messages, LocaleService locale) {
@@ -48,38 +53,46 @@ public final class CatalogListController {
         var ldap = adapter instanceof LdapCatalog catalog ? catalog : null;
         boolean entra = ldap == null;
 
-        var filters = new DirectoryList.Filters(text(entra ? "entra.search_hint" : "common.cn"),
+        var filters = new DirectoryList.Filters(text(entra ? "entra.search_hint" : groups ? "common.cn" : "catalog.login"),
                 text("common.reset"), text("common.search"), this::search);
         search = filters.nameField();
         filters.enableEnterSearch();
         search.setClearButtonVisible(true);
         search.setMaxLength(256);
-        nextPage = new Button(text("entra.next_page"), event -> load(next));
+        previousPage = new Button(text("catalog.previous_page"), event -> load(pages.previous()));
+        previousPage.setVisible(false);
+        filters.addAction(previousPage);
+        nextPage = new Button(text("catalog.next_page"), event -> load(pages.next()));
         nextPage.setVisible(false);
         filters.addAction(nextPage);
         entries.getElement().setAttribute("aria-label", text(groups ? "main_layout.groups" : "main_layout.users"));
-        DirectoryList.configureGrid(entries, groups, text("common.cn"), entra ? Entry::displayName : Entry::name,
-                entry -> Boolean.TRUE.equals(entry.disabled()));
+        bulk = !groups && ldap != null && "freeipa".equals(ldap.provider()) && UiAuthorization.isAdmin()
+                ? new FreeIpaBulkAccounts(entries, ldap.client(), this::text, this::search) : null;
+        DirectoryList.configureGrid(entries, groups, text(entra ? "common.name" : groups ? "common.cn" : "catalog.login"), entra ? Entry::displayName : Entry::name,
+                Entry::disabled);
         if (!groups && !entra) {
-            entries.addColumn(Entry::displayName).setHeader(text("freeipa.display_name")).setAutoWidth(true);
+            entries.addColumn(Entry::displayName).setHeader(text("catalog.display_name")).setAutoWidth(true);
         }
         entries.addColumn(Entry::detail).setHeader(text(groups ? "common.description"
-                : entra ? "entra.sign_in_name" : "freeipa.email")).setAutoWidth(true);
+                : entra ? "entra.sign_in_name" : "catalog.email")).setAutoWidth(true);
         if (!groups && ldap != null && ldap.provider().equals("freeipa")) {
-            entries.addColumn(entry -> text(Boolean.TRUE.equals(entry.disabled()) ? "freeipa.disabled" : "freeipa.enabled"))
+            entries.addColumn(entry -> text(stateKey(entry.disabled())))
                     .setHeader(text("freeipa.account_status")).setAutoWidth(true);
         }
         entries.setMinHeight("14rem");
         entries.getElement().getStyle().set("flex", "1 0 14rem");
-        entries.setSelectionMode(groups || ldap != null ? Grid.SelectionMode.SINGLE : Grid.SelectionMode.NONE);
+        entries.setSelectionMode(Grid.SelectionMode.SINGLE);
         status.getElement().setAttribute("role", "status");
         list = new DirectoryList(text("common.filters"), filters, status, entries);
 
-        nextMembers = new Button(text("entra.next_page"),
-                event -> loadMembers(entries.asSingleSelect().getValue(), memberNext));
+        previousMembers = new Button(text("catalog.previous_page"),
+                event -> loadMembers(entries.asSingleSelect().getValue(), memberPages.previous()));
+        previousMembers.setVisible(false);
+        nextMembers = new Button(text("catalog.next_page"),
+                event -> loadMembers(entries.asSingleSelect().getValue(), memberPages.next()));
         if (groups) {
-            setupGrid(members, text("freeipa.member_name"));
-            members.addColumn(Entry::displayName).setHeader(text(entra ? "freeipa.name"
+            setupGrid(members, text("catalog.member_name"));
+            members.addColumn(Entry::displayName).setHeader(text(entra ? "common.name"
                     : ldap.provider().equals("freeipa") ? "freeipa.member_dn" : "openldap.member")).setAutoWidth(true);
             if (entra) {
                 members.addColumn(Entry::detail).setHeader(text("entra.object_type")).setAutoWidth(true);
@@ -89,18 +102,54 @@ public final class CatalogListController {
             membership.setPadding(false);
             membership.setVisible(false);
             nextMembers.setVisible(false);
-            membership.add(memberTitle, memberStatus, members, nextMembers);
+            membership.add(memberTitle, memberStatus, members, previousMembers, nextMembers);
             entries.asSingleSelect().addValueChangeListener(event -> loadMembers(event.getValue(), null));
         }
-        if (ldap != null) {
-            var actions = new LdapDirectoryActions(ldap, groups, entries, members, membership, this::search, () -> {
+        LdapDirectoryActions actions = ldap == null ? null : new LdapDirectoryActions(ldap, groups, entries, members, membership, this::search, () -> {
                 search.clear();
                 search();
             }, entry -> loadMembers(entry, null), user, messages, locale);
-            list.add(actions);
-        }
+        var details = new Button(text("common.details"), event -> {
+            Entry entry = entries.asSingleSelect().getValue();
+            if (entry == null) return;
+            if (ldap != null && "freeipa".equals(ldap.provider())) actions.openFreeIpaDetails();
+            else openSummary(entry, entra);
+        });
+        details.setEnabled(false);
+        entries.asSingleSelect().addValueChangeListener(event -> details.setEnabled(event.getValue() != null));
+        filters.addAction(details);
+        entries.addItemDoubleClickListener(event -> {
+            entries.select(event.getItem());
+            details.click();
+        });
+        if (actions != null) list.add(actions);
         if (groups) list.add(membership);
         list.addAttachListener(event -> search());
+    }
+
+    static String stateKey(Boolean disabled) {
+        if (disabled == null) return "catalog.unknown";
+        return disabled ? "freeipa.disabled" : "freeipa.enabled";
+    }
+
+    private void openSummary(Entry entry, boolean entra) {
+        var dialog = new Dialog();
+        dialog.setHeaderTitle(text("common.details"));
+        var fields = new VerticalLayout();
+        fields.add(field(entra ? "common.id" : groups ? "common.cn" : "catalog.login", entry.name()));
+        if (entra || !groups) fields.add(field("catalog.display_name", entry.displayName()));
+        fields.add(field(groups ? "common.description" : entra ? "entra.sign_in_name" : "catalog.email", entry.detail()));
+        dialog.add(fields);
+        dialog.getFooter().add(new Button(text("common.close"), event -> dialog.close()));
+        dialog.open();
+    }
+
+    private TextField field(String key, String value) {
+        var field = new TextField(text(key));
+        field.setWidthFull();
+        field.setValue(value == null || value.isBlank() ? text("catalog.unknown") : value);
+        field.setReadOnly(true);
+        return field;
     }
 
     public DirectoryList list() {
@@ -110,6 +159,7 @@ public final class CatalogListController {
     public MenuBar menu() {
         var menu = new MenuBar();
         menu.addItem(text("common.refresh"), event -> search());
+        if (bulk != null) bulk.addTo(menu);
         return menu;
     }
 
@@ -125,6 +175,7 @@ public final class CatalogListController {
     }
 
     private void search() {
+        if (bulk != null) bulk.reset();
         activeSearch = search.getValue();
         load(null);
     }
@@ -134,15 +185,17 @@ public final class CatalogListController {
             var result = adapter.search(groups, activeSearch, page);
             entries.deselectAll();
             entries.setItems(result.entries());
-            next = result.next();
-            nextPage.setVisible(next != null);
-            status.setText(result.limitReached() ? text("freeipa.limit")
-                    : result.entries().isEmpty() ? text("freeipa.no_results") : "");
+            pages.loaded(page, result.next());
+            previousPage.setVisible(pages.hasPrevious());
+            nextPage.setVisible(pages.next() != null);
+            status.setText(result.limitReached() ? text("catalog.limit")
+                    : result.entries().isEmpty() ? text("catalog.no_results") : "");
         } catch (RestClientException | OAuth2AuthorizationException exception) {
             if (page == null) {
                 entries.deselectAll();
                 entries.setItems();
-                next = null;
+                pages.loaded(null, null);
+                previousPage.setVisible(false);
                 nextPage.setVisible(false);
             }
             status.setText(text(adapter.errorKey(exception)));
@@ -151,22 +204,33 @@ public final class CatalogListController {
 
     private void loadMembers(Entry group, URI page) {
         membership.setVisible(group != null);
-        if (group == null) return;
-        String title = text("freeipa.members", group.displayName());
+        if (group == null) {
+            members.deselectAll();
+            members.setItems();
+            memberPages.loaded(null, null);
+            previousMembers.setVisible(false);
+            nextMembers.setVisible(false);
+            memberStatus.setText("");
+            memberTitle.setText("");
+            return;
+        }
+        String title = text("catalog.members", group.displayName());
         memberTitle.setText(title);
         members.getElement().setAttribute("aria-label", title);
         try {
             var result = adapter.members(group.name(), page);
             members.deselectAll();
             members.setItems(result.entries());
-            memberNext = result.next();
-            nextMembers.setVisible(memberNext != null);
-            memberStatus.setText(result.entries().isEmpty() ? text("freeipa.no_members") : "");
+            memberPages.loaded(page, result.next());
+            previousMembers.setVisible(memberPages.hasPrevious());
+            nextMembers.setVisible(memberPages.next() != null);
+            memberStatus.setText(result.entries().isEmpty() ? text("catalog.no_members") : "");
         } catch (RestClientException | OAuth2AuthorizationException exception) {
             if (page == null) {
                 members.deselectAll();
                 members.setItems();
-                memberNext = null;
+                memberPages.loaded(null, null);
+                previousMembers.setVisible(false);
                 nextMembers.setVisible(false);
             }
             memberStatus.setText(text(adapter.errorKey(exception)));

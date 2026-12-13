@@ -23,6 +23,12 @@ Every AD login has read access. Direct members of the domain's `Domain Admins` g
 
 If an inventory scan reports `ConnectException` for `DIRECTORY_SERVICE`, Directory is unavailable at the configured address (for local runs, normally `http://localhost:8081`). Start Directory or correct the URL. Inventory retries temporary connection failures; the number of attempts and delay are controlled by `DIRECTORY_AUTH_MAX_ATTEMPTS` and `DIRECTORY_AUTH_RETRY_DELAY_MS`.
 
+In FreeIPA, OpenLDAP and Microsoft Entra ID, open **Management → Users** or **Groups**. Select a row and click **Details**, or double-click the row. FreeIPA loads the full entry from the directory. OpenLDAP and Entra ID show a summary of the listed fields. Select a group to view direct members. Entra ID supports previous and next pages for both results and members. Refine the query if LDAP limits results.
+
+In FreeIPA, administrators with directory permissions can select users with checkboxes and enable or disable them from the **⋯** menu. Review the names before confirming and check the result for each account afterwards. A new search clears selection. **No data** means the account state is unknown. If a change could not be confirmed, check the account before retrying.
+
+In OpenLDAP, editing entries and membership depends on the schema, role and LDAP permissions. Entra ID is read-only. The following sections describe Active Directory mode.
+
 ### 2.2 Interface Layout
 The interface consists of:
 - left vertical top-level panel (Dashboard, Management, Incidents, Automation, Inventory, Reports, Account, Settings);

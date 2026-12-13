@@ -763,7 +763,7 @@ public class LdapCatalogService {
                 while (cursor.next()) {
                     if (cursor.get() instanceof SearchResultEntry result) {
                         Entry entry = result.getEntry();
-                        Boolean disabled = account ? Boolean.valueOf(text(entry, "nsAccountLock")) : null;
+                        Boolean disabled = account ? accountDisabled(text(entry, "nsAccountLock")) : null;
                         entries.add(new DirectorySearchResult.Entry(text(entry, name), text(entry, displayName),
                                 text(entry, detail), disabled));
                     }
@@ -791,6 +791,12 @@ public class LdapCatalogService {
 
     private static String searchTerm(String query) {
         return query.isBlank() ? "*" : "*" + LdapService.escapeFilterValue(query.strip()) + "*";
+    }
+
+    static Boolean accountDisabled(String flag) {
+        if ("true".equalsIgnoreCase(flag)) return Boolean.TRUE;
+        if ("false".equalsIgnoreCase(flag)) return Boolean.FALSE;
+        return null;
     }
 
     private String text(Entry entry, String attribute) throws LdapException {
