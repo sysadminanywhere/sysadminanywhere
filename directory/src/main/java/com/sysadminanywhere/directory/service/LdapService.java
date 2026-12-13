@@ -720,7 +720,7 @@ public class LdapService {
             var computerLinks = collectGroupPolicyInheritance(selectedComputer.dn().getParent(), site, false);
             links = loopbackLinks(mode, userLinks, computerLinks);
         } else {
-            links = targetLinks.stream().map(link -> new ScopedPolicyLink(link, null)).toList();
+            links = reportTargetLinks(targetLinks, selectedComputer != null);
         }
         var rows = new ArrayList<GroupPolicyInheritanceReport.Row>(links.size() + 1);
         if (computer != null) {
@@ -774,7 +774,7 @@ public class LdapService {
                     computerEnabled,
                     userVersion,
                     computerVersion, wmi,
-                    permissions, effective, applicability, computerEffective, computerApplicability, scoped.source()));
+                    permissions, effective, applicability, computerEffective, computerApplicability, scoped.source(), null));
         }
         return new GroupPolicyInheritanceReport(target.getName(), reportSite, reportUser, computer, mode, rows);
     }
@@ -788,6 +788,15 @@ public class LdapService {
     }
 
     record ScopedPolicyLink(GroupPolicyLinkDto link, PolicySource source) {}
+
+    static List<ScopedPolicyLink> reportTargetLinks(List<GroupPolicyLinkDto> links, boolean processingOrder) {
+        if (!processingOrder) {
+            return links.stream().map(link -> new ScopedPolicyLink(link, null)).toList();
+        }
+        var result = new ArrayList<ScopedPolicyLink>(links.size());
+        appendPolicyPass(result, links, null);
+        return result;
+    }
 
     static List<ScopedPolicyLink> loopbackLinks(LoopbackMode mode, List<GroupPolicyLinkDto> userLinks,
                                                   List<GroupPolicyLinkDto> computerLinks) {
@@ -846,10 +855,14 @@ public class LdapService {
 
     static Applicability evaluateSectionApplicability(Boolean sectionEnabled, Integer version, String extensions,
                                                      EffectiveApply access, WmiFilter.Status wmi) {
-        // A zero version can also result from counter rollover. Keep a section with registered extensions.
-        if (Integer.valueOf(0).equals(version) && (extensions == null || extensions.isBlank())) {
-            return Applicability.DOES_NOT_APPLY;
+        if (extensions == null || extensions.isBlank()) {
+            if (version == null) {
+                // Without either attribute, the LDAP data does not establish that the section contains settings.
+                return evaluateApplicability(Boolean.FALSE.equals(sectionEnabled) ? false : null, access, wmi);
+            }
+            if (version == 0) return Applicability.DOES_NOT_APPLY;
         }
+        // A zero version can result from counter rollover when extensions are still registered.
         return evaluateApplicability(sectionEnabled, access, wmi);
     }
 
@@ -1257,6 +1270,26 @@ public class LdapService {
         changeJournalService.record("Changed", before, after, dn);
     }
 
+    void updateAdPassword(ModifyRequest request) {
+        var response = executeAsUser(conn -> conn.modify(request));
+        if (!isSuccessful(response)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "AD rejected the password reset");
+        }
+    }
+
+    boolean updateAccountControl(Entry before, int current, int next) {
+        var request = new ModifyRequestImpl();
+        request.setName(before.getDn());
+        // Check the previous value in the same LDAP operation as the write.
+        request.remove("userAccountControl", Integer.toString(current));
+        request.add("userAccountControl", Integer.toString(next));
+        var response = executeAsUser(conn -> conn.modify(request));
+        if (!isSuccessful(response)) return false;
+        String dn = before.getDn().getName();
+        changeJournalService.record("Changed", before, readEntry(dn), dn);
+        return true;
+    }
+
     private Entry readEntry(String dn) {
         try {
             List<Entry> entries = search(new Dn(dn), "(objectClass=*)", SearchScope.OBJECT);
@@ -1605,19 +1638,22 @@ public class LdapService {
                     failures.add(distinguishedName);
                     continue;
                 }
-                Dn sourceDn = new Dn(distinguishedName);
-                String movedDistinguishedName = sourceDn.getRdn().getName() + "," + targetContainerDistinguishedName;
-                boolean success = executeAsUser(conn -> {
-                    conn.move(sourceDn, new Dn(targetContainerDistinguishedName));
-                    Entry after = readEntry(movedDistinguishedName);
-                    changeJournalService.record("Changed", before, after, movedDistinguishedName);
-                    return true;
-                });
-                if (success) {
-                    updated++;
-                } else {
+                Dn sourceDn = before.getDn();
+                Dn parent = targetContainer.getDn();
+                var request = new ModifyDnRequestImpl();
+                request.setName(sourceDn);
+                request.setNewRdn(sourceDn.getRdn());
+                request.setNewSuperior(parent);
+                request.setDeleteOldRdn(true);
+                var response = executeAsUser(conn -> conn.modifyDn(request));
+                if (response == null || response.getLdapResult() == null
+                        || response.getLdapResult().getResultCode() != ResultCodeEnum.SUCCESS) {
                     failures.add(distinguishedName);
+                    continue;
                 }
+                String movedDistinguishedName = sourceDn.getRdn().getName() + "," + parent.getName();
+                changeJournalService.record("Changed", before, readEntry(movedDistinguishedName), movedDistinguishedName);
+                updated++;
             } catch (Exception exception) {
                 failures.add(distinguishedName);
             }

@@ -54,8 +54,11 @@ public class GroupPolicySysvolService {
         try {
             String folder = "{" + policyId.toString().toUpperCase(Locale.ROOT) + "}";
             Path policy = root.resolve(folder);
+            if (!policy.equals(policy.toRealPath())) {
+                return new GroupPolicySysvolDto(Status.INVALID, directoryVersion, null);
+            }
             Path file = policy.resolve("GPT.INI").toRealPath();
-            if (!file.startsWith(root) || !Files.isRegularFile(file)) {
+            if (!file.startsWith(policy) || !Files.isRegularFile(file)) {
                 return new GroupPolicySysvolDto(Status.INVALID, directoryVersion, null);
             }
 

@@ -10,12 +10,17 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.directory.api.ldap.model.entry.DefaultEntry;
 import org.apache.directory.api.ldap.model.entry.Entry;
 import org.apache.directory.api.ldap.model.exception.LdapException;
+import org.apache.directory.api.ldap.model.exception.LdapInvalidDnException;
+import org.apache.directory.api.ldap.model.message.ModifyRequestImpl;
 import org.apache.directory.api.ldap.model.name.Dn;
 import org.springdoc.core.annotations.ParameterObject;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.web.server.ResponseStatusException;
 
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.ArrayList;
 import java.util.Optional;
@@ -127,9 +132,9 @@ public class UsersService {
                     "userPrincipalName", cn + "@" + ldapService.getDomainName(),
                     "objectClass:user",
                     "objectClass:person",
-                    "cn", cn,
-                    "userPassword", password
+                    "cn", cn
             );
+            entry.add("unicodePwd", encodeAdPassword(password));
 
             ldapService.add(entry);
 
@@ -188,7 +193,7 @@ public class UsersService {
 
         for (String distinguishedName : distinguishedNames) {
             try {
-                List<Entry> entries = ldapService.search(new Dn(distinguishedName), "(objectClass=user)",
+                List<Entry> entries = ldapService.search(new Dn(distinguishedName), "(&(objectClass=user)(objectCategory=person))",
                         org.apache.directory.api.ldap.model.message.SearchScope.OBJECT);
                 if (entries == null || entries.isEmpty() || entries.get(0).get("useraccountcontrol") == null) {
                     failures.add(distinguishedName);
@@ -199,8 +204,11 @@ public class UsersService {
                 int next = disabled
                         ? current | UserAccountControls.ACCOUNTDISABLE.getValue()
                         : current & ~UserAccountControls.ACCOUNTDISABLE.getValue();
-                ldapService.updateProperty(distinguishedName, "userAccountControl", String.valueOf(next));
-                updated++;
+                if (ldapService.updateAccountControl(entries.getFirst(), current, next)) {
+                    updated++;
+                } else {
+                    failures.add(distinguishedName);
+                }
             } catch (Exception exception) {
                 log.warn("Bulk account status update failed for {}: {}", distinguishedName, exception.getMessage());
                 failures.add(distinguishedName);
@@ -287,13 +295,22 @@ public class UsersService {
      */
     public void resetPassword(String distinguishedName, String password) {
         try {
-            ldapService.updateProperty(distinguishedName, "userPassword", password);
+            var request = new ModifyRequestImpl();
+            request.setName(new Dn(distinguishedName));
+            request.replace("unicodePwd", encodeAdPassword(password));
+            ldapService.updateAdPassword(request);
             ldapService.updateProperty(distinguishedName, "pwdLastSet", "0");
             log.info("Password reset for user: {}", distinguishedName);
+        } catch (LdapInvalidDnException exception) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid user DN", exception);
         } catch (Exception e) {
             log.error("Error resetting password for {}: {}", distinguishedName, e.getMessage());
             throw e;
         }
+    }
+
+    static byte[] encodeAdPassword(String password) {
+        return ("\"" + password + "\"").getBytes(StandardCharsets.UTF_16LE);
     }
 
 }

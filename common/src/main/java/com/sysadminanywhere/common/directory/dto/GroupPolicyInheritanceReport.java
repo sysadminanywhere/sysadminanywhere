@@ -9,7 +9,7 @@ public record GroupPolicyInheritanceReport(String targetDn, String siteDn, Strin
                       Integer userVersion, Integer computerVersion, WmiFilter wmiFilter, ApplyPermissions applyPermissions,
                       EffectiveApply effectiveApply, Applicability applicability,
                       EffectiveApply computerEffectiveApply, Applicability computerApplicability,
-                      PolicySource source) {
+                      PolicySource source, Integer localUserApplications) {
     }
 
     public enum LoopbackMode { NORMAL, MERGE, REPLACE, UNAVAILABLE }

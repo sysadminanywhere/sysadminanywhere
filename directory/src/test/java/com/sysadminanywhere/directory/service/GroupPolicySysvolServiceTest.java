@@ -2,6 +2,7 @@ package com.sysadminanywhere.directory.service;
 
 import com.sysadminanywhere.common.directory.dto.GroupPolicySysvolDto.Status;
 import com.sysadminanywhere.common.directory.dto.GroupPolicySecuritySettingsDto;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -12,6 +13,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 class GroupPolicySysvolServiceTest {
     @TempDir Path root;
@@ -36,6 +38,20 @@ class GroupPolicySysvolServiceTest {
                 new GroupPolicySecuritySettingsDto.Setting("System Access", "MinimumPasswordLength", 14),
                 new GroupPolicySecuritySettingsDto.Setting("Kerberos Policy", "MaxTicketAge", 10),
                 new GroupPolicySecuritySettingsDto.Setting("Event Audit", "AuditLogonEvents", 3)), result.settings());
+    }
+
+    @Test
+    void refusesVersionRedirectedToAnotherPolicy() throws Exception {
+        UUID id = UUID.fromString("E199500F-7ACC-4EFD-B3E7-CD5E4BEF28D2");
+        Path policy = Files.createDirectory(root.resolve("{E199500F-7ACC-4EFD-B3E7-CD5E4BEF28D2}"));
+        Path other = Files.createDirectory(root.resolve("{00000000-0000-0000-0000-000000000001}"));
+        Path otherVersion = Files.writeString(other.resolve("GPT.INI"), "[General]\nVersion=17\n");
+        try {
+            Files.createSymbolicLink(policy.resolve("GPT.INI"), otherVersion);
+        } catch (IOException | UnsupportedOperationException exception) {
+            assumeTrue(false, "Symbolic links are unavailable: " + exception.getMessage());
+        }
+        assertEquals(Status.INVALID, new GroupPolicySysvolService(root.toString()).inspect(id, 17L).status());
     }
 
     @Test

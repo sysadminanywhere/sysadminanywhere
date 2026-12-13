@@ -372,6 +372,9 @@ public class GroupPoliciesView extends VerticalLayout implements HasDynamicTitle
         var applicability = inherited.addColumn(row -> reportApplicability(row.applicability()))
                 .setHeader(message("report_applicability")).setWidth("11rem").setFlexGrow(0);
         applicability.setVisible(false);
+        var localApplications = inherited.addColumn(GroupPolicyInheritanceReport.Row::localUserApplications)
+                .setHeader(message("report_local_user_applications")).setWidth("9rem").setFlexGrow(0);
+        localApplications.setVisible(false);
         var effective = inherited.addColumn(row -> reportEffectiveApply(row.effectiveApply()))
                 .setHeader(message("report_effective_apply")).setWidth("11rem").setFlexGrow(0);
         effective.setVisible(false);
@@ -431,6 +434,7 @@ public class GroupPoliciesView extends VerticalLayout implements HasDynamicTitle
                 }
                 effective.setVisible(report.userDn() != null);
                 applicability.setVisible(report.userDn() != null && report.computerHost() != null);
+                localApplications.setVisible(report.userDn() != null && report.computerHost() != null);
                 computerApplicability.setVisible(report.computerHost() != null);
                 computerEffective.setVisible(report.computerHost() != null);
                 inherited.setItems(report.rows());
@@ -467,7 +471,7 @@ public class GroupPoliciesView extends VerticalLayout implements HasDynamicTitle
                 message("report_apply_permissions"), message("inheritance_user"), message("report_effective_apply"),
                 message("inheritance_computer"), message("report_applicability"),
                 message("report_computer_effective_apply"), message("report_computer_applicability"),
-                message("loopback_mode"), message("report_policy_source"));
+                message("loopback_mode"), message("report_policy_source"), message("report_local_user_applications"));
         return new Anchor(DownloadHandler.fromInputStream(event -> {
             var rows = report.rows().stream().map(row -> {
                 var link = row.link();
@@ -483,7 +487,8 @@ public class GroupPoliciesView extends VerticalLayout implements HasDynamicTitle
                     java.util.Objects.toString(report.userDn(), ""), reportEffectiveApply(row.effectiveApply()),
                     java.util.Objects.toString(report.computerHost(), ""), reportApplicability(row.applicability()),
                     reportEffectiveApply(row.computerEffectiveApply()), reportApplicability(row.computerApplicability()),
-                    reportLoopbackMode(report.loopbackMode()), reportPolicySource(row.source()));
+                    reportLoopbackMode(report.loopbackMode()), reportPolicySource(row.source()),
+                    java.util.Objects.toString(row.localUserApplications(), ""));
             }).toList();
             byte[] csv = reports.csv(columns, rows).getBytes(StandardCharsets.UTF_8);
             return new DownloadResponse(new ByteArrayInputStream(csv), "gpo-inheritance.csv", "text/csv; charset=UTF-8", csv.length);

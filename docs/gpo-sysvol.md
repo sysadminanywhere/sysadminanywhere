@@ -114,3 +114,9 @@ Run this check from a Windows session without an existing connection to that SYS
 
 
 Microsoft references: [LDAPS certificate setup](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/configure-ldap-signing-certificates), [Certutil CA export](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/certutil#-cacert), [Group Policy linking and permissions](https://learn.microsoft.com/en-us/powershell/module/grouppolicy/new-gplink).
+
+On December 12, 2026, a PowerShell check on the lab controller confirmed that SYSVOL and NETLOGON were published. The LDAP and GPT.INI versions matched for Default Domain Policy (3), Default Domain Controllers Policy (4), and the lab GPO (0). The Windows host received SMB access denied. Reading SYSVOL from the Directory container still needs verification.
+
+After adding a DNS rule for the lab domain, Windows DC Locator found the KDC. A JVM probe from the host obtained both a Kerberos TGT and a CIFS service ticket for the domain controller. The Windows runas /netonly session still failed to obtain a ticket, and SMB access from that session remains unverified.
+
+On December 13, 2026, the lab created four temporary GPOs using native Windows tools and verified that each local SYSVOL GPT.INI version matched its AD version. The browser report and CSV matched the applied order in gpresult for the site, domain and domain controllers OU, including an enforced link, a security denial and a WMI non-match. A separate temporary root GPO with link order 1 applied password history 26 over a direct AD value of 25. The policies and their SYSVOL folders were removed, the original history of 24 and links were restored, and gpresult confirmed the original computer policy order. A live read-only SYSVOL mount in the Directory runtime still needs verification.

@@ -13,32 +13,42 @@ final class GroupPolicyLocalRsop {
                     $gpArgs = @('/scope', $scope, '/x', $file, '/f')
                     if ($account) { $gpArgs += @('/user', $account) }
                     & "$env:SystemRoot\\System32\\gpresult.exe" @gpArgs 2>$null | Out-Null
-                    if ($LASTEXITCODE -ne 0) { return 'UNDETERMINED||' }
+                    if ($LASTEXITCODE -ne 0) { return 'UNDETERMINED|||' }
                     [xml]$result = Get-Content -LiteralPath $file -Raw
                     $node = if ($scope -eq 'computer') { 'ComputerResults' } else { 'UserResults' }
                     $scopeResult = $result.SelectSingleNode("/*[local-name()='Rsop']/*[local-name()='$node']")
                     if ($null -eq $scopeResult -or
                             ($account -and $scopeResult.SelectSingleNode("*[local-name()='Name']").InnerText -ine $account)) {
-                        return 'UNDETERMINED||'
+                        return 'UNDETERMINED|||'
                     }
-                    $local = $scopeResult.SelectSingleNode("*[local-name()='GPO'][*[local-name()='Path']/*[local-name()='Identifier']='LocalGPO']")
-                    if ($null -eq $local) { return 'DOES_NOT_APPLY||' }
-                    $orders = $local.SelectNodes("*[local-name()='Link']/*[local-name()='AppliedOrder']")
+                    $localPolicies = $scopeResult.SelectNodes("*[local-name()='GPO'][*[local-name()='Path']/*[local-name()='Identifier']='LocalGPO']")
+                    if ($localPolicies.Count -eq 0) { return 'DOES_NOT_APPLY|||0' }
+                    $local = $localPolicies.Item(0)
+                    $orders = @($localPolicies | ForEach-Object {
+                        $_.SelectNodes("*[local-name()='Link']/*[local-name()='AppliedOrder']")
+                    })
+                    $status = 'UNDETERMINED'
+                    $count = ''
+                    $applied = @($orders | Where-Object { [uint32]$_.InnerText -gt 0 })
+                    if ($applied.Count -gt 0) {
+                        $count = $applied.Count
+                        $status = 'APPLIES'
+                        $local = $applied[0].ParentNode.ParentNode
+                    } elseif (@($localPolicies | Where-Object {
+                        $_.SelectNodes("*[local-name()='Link']/*[local-name()='AppliedOrder']").Count -eq 0 -and
+                        $_.SelectSingleNode("*[local-name()='Enabled']").InnerText -ne 'false' -and
+                        $_.SelectSingleNode("*[local-name()='IsValid']").InnerText -ne 'false' -and
+                        $_.SelectSingleNode("*[local-name()='FilterAllowed']").InnerText -ne 'false' -and
+                        $_.SelectSingleNode("*[local-name()='AccessDenied']").InnerText -ne 'true'
+                    }).Count -eq 0) {
+                        $status = 'DOES_NOT_APPLY'
+                        $count = 0
+                    }
                     $enabled = $local.SelectSingleNode("*[local-name()='Enabled']").InnerText
                     $version = $local.SelectSingleNode("*[local-name()='VersionSysvol']").InnerText
-                    $status = 'UNDETERMINED'
-                    if ($orders.Count -gt 0) {
-                        $applied = $orders | Where-Object { [uint32]$_.InnerText -gt 0 }
-                        $status = if ($applied) { 'APPLIES' } else { 'DOES_NOT_APPLY' }
-                    } elseif ($enabled -eq 'false' -or
-                              $local.SelectSingleNode("*[local-name()='IsValid']").InnerText -eq 'false' -or
-                              $local.SelectSingleNode("*[local-name()='FilterAllowed']").InnerText -eq 'false' -or
-                              $local.SelectSingleNode("*[local-name()='AccessDenied']").InnerText -eq 'true') {
-                        $status = 'DOES_NOT_APPLY'
-                    }
-                    "$status|$enabled|$version"
+                    "$status|$enabled|$version|$count"
                 } catch {
-                    'UNDETERMINED||'
+                    'UNDETERMINED|||'
                 } finally {
                     if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue }
                 }
@@ -51,12 +61,12 @@ final class GroupPolicyLocalRsop {
                     $identity = [Security.Principal.SecurityIdentifier]::new($sid)
                     $account = $identity.Translate([Security.Principal.NTAccount]).Value
                     'user|' + (Read-LocalPolicy 'user' $account)
-                } catch { 'user|UNDETERMINED||' }
+                } catch { 'user|UNDETERMINED|||' }
             }
             """;
 
-    private record Section(Applicability applicability, Boolean enabled, Integer version) {
-        private static final Section UNKNOWN = new Section(Applicability.UNDETERMINED, null, null);
+    private record Section(Applicability applicability, Boolean enabled, Integer version, Integer applications) {
+        private static final Section UNKNOWN = new Section(Applicability.UNDETERMINED, null, null, null);
     }
 
     private GroupPolicyLocalRsop() {
@@ -73,13 +83,14 @@ final class GroupPolicyLocalRsop {
         Section user = Section.UNKNOWN;
         for (String line : response.lines().toList()) {
             var fields = line.split("\\|", -1);
-            if (fields.length != 4) continue;
+            if (fields.length != 5) continue;
             if ("computer".equals(fields[0])) computer = readSection(fields);
             if ("user".equals(fields[0])) user = readSection(fields);
         }
         return new Row(null, null, userSelected ? user.enabled() : null, computer.enabled(),
                 userSelected ? user.version() : null, computer.version(), null, null,
-                null, userSelected ? user.applicability() : null, null, computer.applicability(), PolicySource.LOCAL);
+                null, userSelected ? user.applicability() : null, null, computer.applicability(), PolicySource.LOCAL,
+                userSelected ? user.applications() : null);
     }
 
     private static Section readSection(String[] fields) {
@@ -98,6 +109,7 @@ final class GroupPolicyLocalRsop {
             int parsed = Integer.parseInt(fields[3]);
             if (parsed <= 0xffff) version = parsed;
         }
-        return new Section(applicability, enabled, version);
+        Integer applications = fields[4].matches("[0-9]{1,5}") ? Integer.valueOf(fields[4]) : null;
+        return new Section(applicability, enabled, version, applications);
     }
 }

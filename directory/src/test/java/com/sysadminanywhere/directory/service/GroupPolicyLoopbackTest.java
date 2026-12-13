@@ -17,6 +17,18 @@ class GroupPolicyLoopbackTest {
     private final GroupPolicyLinkDto enforcedLink = new GroupPolicyLinkDto("CN=Enforced", "DC=example", 2, true, true);
 
     @Test
+    void showsProcessingOrderForSelectedComputerAndInheritanceOrderForTargetAlone() {
+        var site = new GroupPolicyLinkDto("CN=Site", "CN=Site,CN=Sites", 1, true, false);
+        var input = List.of(computerLink, domainLink, enforcedLink, site);
+
+        assertEquals(input, LdapService.reportTargetLinks(input, false).stream()
+                .map(LdapService.ScopedPolicyLink::link).toList());
+        assertEquals(List.of(site, domainLink, computerLink, enforcedLink),
+                LdapService.reportTargetLinks(input, true).stream()
+                        .map(LdapService.ScopedPolicyLink::link).toList());
+    }
+
+    @Test
     void mergeAppendsTheComputerPassInProcessingOrder() {
         var result = LdapService.loopbackLinks(LoopbackMode.MERGE,
                 List.of(userLink, domainLink), List.of(computerLink, domainLink, enforcedLink));

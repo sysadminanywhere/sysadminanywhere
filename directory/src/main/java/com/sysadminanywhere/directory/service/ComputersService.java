@@ -63,15 +63,7 @@ public class ComputersService {
 
         ComputerEntry newComputer = getByCN(cn);
 
-        int userAccountControl = newComputer.getUserAccountControl();
-
-        if (!isEnabled) {
-            if ((userAccountControl & UserAccountControls.ACCOUNTDISABLE.getValue()) != UserAccountControls.ACCOUNTDISABLE.getValue())
-                userAccountControl = userAccountControl & UserAccountControls.ACCOUNTDISABLE.getValue();
-        } else {
-            if ((userAccountControl & UserAccountControls.ACCOUNTDISABLE.getValue()) == UserAccountControls.ACCOUNTDISABLE.getValue())
-                userAccountControl = userAccountControl & ~UserAccountControls.ACCOUNTDISABLE.getValue();
-        }
+        int userAccountControl = withAccountDisabled(newComputer.getUserAccountControl(), !isEnabled);
 
         ldapService.updateProperty(newComputer.getDistinguishedName(), "userAccountControl", String.valueOf(userAccountControl));
 
@@ -109,16 +101,22 @@ public class ComputersService {
                     continue;
                 }
                 int current = Integer.parseInt(entries.get(0).get("useraccountcontrol").getString());
-                int next = disabled
-                        ? current | UserAccountControls.ACCOUNTDISABLE.getValue()
-                        : current & ~UserAccountControls.ACCOUNTDISABLE.getValue();
-                ldapService.updateProperty(distinguishedName, "userAccountControl", String.valueOf(next));
-                updated++;
+                int next = withAccountDisabled(current, disabled);
+                if (ldapService.updateAccountControl(entries.getFirst(), current, next)) {
+                    updated++;
+                } else {
+                    failures.add(distinguishedName);
+                }
             } catch (Exception exception) {
                 failures.add(distinguishedName);
             }
         }
         return new BulkOperationResult(updated, failures);
+    }
+
+    static int withAccountDisabled(int current, boolean disabled) {
+        int flag = UserAccountControls.ACCOUNTDISABLE.getValue();
+        return disabled ? current | flag : current & ~flag;
     }
 
     public BulkOperationResult bulkDelete(List<String> distinguishedNames) {

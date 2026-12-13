@@ -22,6 +22,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import org.springframework.context.MessageSource;
+import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClientException;
 
 @Route("domain/password-policies")
@@ -124,10 +125,12 @@ public class PasswordPoliciesView extends VerticalLayout implements HasDynamicTi
                 refresh(dn);
             } catch (NumberFormatException exception) {
                 result.setText(text("invalid_settings"));
-            } catch (org.springframework.web.client.HttpClientErrorException.BadRequest exception) {
+            } catch (HttpClientErrorException.BadRequest exception) {
                 result.setText(text("invalid_settings"));
-            } catch (org.springframework.web.client.HttpClientErrorException.Conflict exception) {
+            } catch (HttpClientErrorException.Conflict exception) {
                 result.setText(text("settings_conflict"));
+            } catch (HttpClientErrorException.Forbidden exception) {
+                result.setText(text("write_denied"));
             } catch (RestClientException exception) {
                 result.setText(text("settings_error"));
             }
@@ -155,6 +158,8 @@ public class PasswordPoliciesView extends VerticalLayout implements HasDynamicTi
             try {
                 directory.deletePasswordPolicy(policy.dn());
                 refresh(null);
+            } catch (HttpClientErrorException.Forbidden exception) {
+                status.setText(text("write_denied"));
             } catch (RestClientException exception) {
                 status.setText(text("settings_error"));
             }
@@ -218,6 +223,9 @@ public class PasswordPoliciesView extends VerticalLayout implements HasDynamicTi
     private boolean changeSubject(PasswordPolicyDto policy, String dn, boolean assigned, Span result) {
         try {
             directory.changePasswordPolicySubject(policy.dn(), dn, assigned);
+        } catch (HttpClientErrorException.Forbidden exception) {
+            result.setText(text("write_denied"));
+            return false;
         } catch (RestClientException exception) {
             result.setText(text("write_error"));
             return false;
@@ -241,8 +249,11 @@ public class PasswordPoliciesView extends VerticalLayout implements HasDynamicTi
             if (dn.isInvalid()) return;
             try {
                 var policy = directory.getResultantPasswordPolicy(dn.getValue().strip()).getBody();
-                if (policy == null) status.setText(text("no_resultant"));
-                else result.add(details(policy));
+                if (policy == null) {
+                    status.setText(text("no_resultant"));
+                    policy = directory.getDomainPasswordPolicy();
+                }
+                result.add(details(policy));
             } catch (RestClientException exception) {
                 status.setText(text("read_error"));
             }
@@ -263,12 +274,16 @@ public class PasswordPoliciesView extends VerticalLayout implements HasDynamicTi
     }
 
     private VerticalLayout details(PasswordPolicyDto policy) {
-        return new VerticalLayout(new H3(policy.name()), new Span(policy.dn()),
+        var layout = new VerticalLayout(new H3(policy.name()), new Span(policy.dn()),
                 row("minimum_length", policy.minimumLength()), row("history", policy.historyLength()),
                 row("complexity", policy.complexity()), row("reversible", policy.reversibleEncryption()),
                 row("minimum_age", policy.minimumAgeSeconds()), row("maximum_age", policy.maximumAgeSeconds()),
                 row("threshold", policy.lockoutThreshold()), row("duration", policy.lockoutDurationSeconds()),
                 row("window", policy.lockoutWindowSeconds()));
+        if (!policy.fineGrained()) {
+            layout.addComponentAtIndex(2, new Span(text("domain_policy_source")));
+        }
+        return layout;
     }
 
     private Span row(String key, Object value) {

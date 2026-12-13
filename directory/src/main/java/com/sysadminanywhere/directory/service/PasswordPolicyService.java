@@ -77,7 +77,7 @@ public class PasswordPolicyService {
         entry.add("cn", cn);
         for (var field : encoded(settings).entrySet()) entry.add(field.getKey(), field.getValue());
         ldap.addPasswordPolicy(entry);
-        return settings(require(dn, SETTINGS_CLASS, SETTINGS_ATTRIBUTES));
+        return settings(entry);
     }
 
     public void update(String policyDn, PasswordPolicySettingsDto expected, PasswordPolicySettingsDto settings)

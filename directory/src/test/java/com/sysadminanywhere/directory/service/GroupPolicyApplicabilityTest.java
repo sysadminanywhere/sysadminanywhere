@@ -9,6 +9,18 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class GroupPolicyApplicabilityTest {
     @Test
+    void doesNotInferAnApplicableSectionFromMissingVersionAndExtensions() {
+        assertEquals(Applicability.UNDETERMINED,
+                LdapService.evaluateSectionApplicability(true, null, null, EffectiveApply.ALLOWED, Status.MATCH));
+        assertEquals(Applicability.DOES_NOT_APPLY,
+                LdapService.evaluateSectionApplicability(false, null, null, EffectiveApply.ALLOWED, Status.MATCH));
+        assertEquals(Applicability.DOES_NOT_APPLY,
+                LdapService.evaluateSectionApplicability(true, null, null, EffectiveApply.DENIED, Status.MATCH));
+        assertEquals(Applicability.APPLIES,
+                LdapService.evaluateSectionApplicability(true, null, "[{extension}{editor}]", EffectiveApply.ALLOWED, Status.MATCH));
+    }
+
+    @Test
     void excludesEmptySectionsEvenWhenRightsAndWmiAllowThem() {
         assertEquals(Applicability.DOES_NOT_APPLY,
                 LdapService.evaluateSectionApplicability(true, 0, null, EffectiveApply.ALLOWED, Status.MATCH));
