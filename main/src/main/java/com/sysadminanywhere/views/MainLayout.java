@@ -30,6 +30,8 @@ import com.sysadminanywhere.views.management.computers.ComputersView;
 import com.sysadminanywhere.views.management.contacts.ContactsView;
 import com.sysadminanywhere.views.management.container.ContainersView;
 import com.sysadminanywhere.views.management.groups.GroupsView;
+import com.sysadminanywhere.views.management.groups.GroupDetailsView;
+import com.sysadminanywhere.views.management.users.UserDetailsView;
 import com.sysadminanywhere.views.management.printers.PrintersView;
 import com.sysadminanywhere.views.management.users.OrganizationView;
 import com.sysadminanywhere.views.management.users.UsersView;
@@ -328,7 +330,8 @@ public class MainLayout extends AppLayout implements AfterNavigationObserver, Be
         Component view = getContent();
         boolean sharedCatalog = directoryProvider != DirectoryProvider.AD
                 && (view instanceof UsersView || view instanceof GroupsView);
-        if (view instanceof MenuControl menu && (currentAdminState || view instanceof MeView || sharedCatalog)) {
+        boolean directoryCard = view instanceof UserDetailsView || view instanceof GroupDetailsView;
+        if (view instanceof MenuControl menu && (currentAdminState || view instanceof MeView || sharedCatalog || directoryCard)) {
             menuLayout.add(menu.getMenu());
         }
         updateSubNavBasedOnRoute();

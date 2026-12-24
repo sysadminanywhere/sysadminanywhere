@@ -6,6 +6,8 @@ import com.vaadin.flow.component.button.ButtonVariant;
 import com.vaadin.flow.component.dialog.Dialog;
 import com.vaadin.flow.component.html.Span;
 import com.vaadin.flow.component.icon.SvgIcon;
+import com.vaadin.flow.component.notification.Notification;
+import com.vaadin.flow.component.notification.NotificationVariant;
 
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -17,6 +19,14 @@ public final class DirectoryEditor {
         var pencil = new SvgIcon("icons/pencil.svg");
         pencil.setSize("1.1rem");
         return new Button(label, pencil, event -> open.run());
+    }
+
+    static Runnable afterSave(boolean group, Function<String, String> text, Runnable refresh) {
+        return () -> {
+            refresh.run();
+            String key = group ? "update_group_dialog.group_updated" : "update_user_dialog.user_updated";
+            Notification.show(text.apply(key)).addThemeVariants(NotificationVariant.LUMO_SUCCESS);
+        };
     }
 
     public static Span configure(Dialog dialog, boolean group, String name, Function<String, String> text) {

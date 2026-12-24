@@ -7,6 +7,7 @@ import com.sysadminanywhere.domain.MenuHelper;
 import com.sysadminanywhere.security.UiAuthorization;
 import com.sysadminanywhere.service.LocaleService;
 import com.sysadminanywhere.service.UsersService;
+import com.sysadminanywhere.views.management.DirectoryReturn;
 import com.vaadin.flow.router.*;
 import org.springframework.context.MessageSource;
 import com.vaadin.flow.component.avatar.Avatar;
@@ -45,6 +46,7 @@ import java.io.ByteArrayInputStream;
 public class UserDetailsView extends Div implements BeforeEnterObserver, MenuControl, HasDynamicTitle {
 
     private String id;
+    private QueryParameters back = QueryParameters.empty();
     private final UsersService usersService;
     private final MessageSource messageSource;
     private final LocaleService localeService;
@@ -59,6 +61,7 @@ public class UserDetailsView extends Div implements BeforeEnterObserver, MenuCon
 
     @Override
     public void beforeEnter(BeforeEnterEvent event) {
+        back = DirectoryReturn.listParameters(event.getLocation().getQueryParameters());
         id = event.getRouteParameters().get("id").
                 orElse(null);
 
@@ -335,6 +338,9 @@ public class UserDetailsView extends Div implements BeforeEnterObserver, MenuCon
     @Override
     public MenuBar getMenu() {
         MenuBar menuBar = new MenuBar();
+        menuBar.addItem(getMessage("users_view.title"),
+                event -> getUI().ifPresent(ui -> ui.navigate(UsersView.ROUTE, back)));
+        if (!UiAuthorization.isAdmin()) return menuBar;
         MenuHelper.createIconItem(menuBar, "/icons/pencil.svg", getMessage("common.edit"), event -> {
             updateDialog().open();
         });
@@ -347,19 +353,17 @@ public class UserDetailsView extends Div implements BeforeEnterObserver, MenuCon
         MenuHelper.createIconItem(menuBar, "/icons/password.svg", getMessage("user_details_view.reset_password_menu"), event -> {
             resetPasswordForm().open();
         });
-        if (UiAuthorization.isAdmin()) {
-            MenuHelper.createIconItem(menuBar, "/icons/password.svg",
-                    getMessage("user_details_view.unlock"), event -> {
-                        try {
-                            usersService.unlock(user);
-                            Notification.show(getMessage("user_details_view.unlocked"))
-                                    .addThemeVariants(NotificationVariant.LUMO_SUCCESS);
-                        } catch (Exception exception) {
-                            Notification.show(getMessage("user_details_view.unlock_failed"))
-                                    .addThemeVariants(NotificationVariant.LUMO_ERROR);
-                        }
-                    });
-        }
+        MenuHelper.createIconItem(menuBar, "/icons/password.svg",
+                getMessage("user_details_view.unlock"), event -> {
+                    try {
+                        usersService.unlock(user);
+                        Notification.show(getMessage("user_details_view.unlocked"))
+                                .addThemeVariants(NotificationVariant.LUMO_SUCCESS);
+                    } catch (Exception exception) {
+                        Notification.show(getMessage("user_details_view.unlock_failed"))
+                                .addThemeVariants(NotificationVariant.LUMO_ERROR);
+                    }
+                });
         MenuHelper.createIconItem(menuBar, "/icons/trash.svg", getMessage("user_details_view.delete"), event -> {
             deleteDialog().open();
         });

@@ -4,6 +4,8 @@ import com.sysadminanywhere.common.directory.model.GroupEntry;
 import com.sysadminanywhere.service.GroupsService;
 import com.sysadminanywhere.service.LocaleService;
 import org.springframework.context.MessageSource;
+
+import java.util.Objects;
 import com.vaadin.flow.component.button.Button;
 import com.sysadminanywhere.views.management.DirectoryEditor;
 import org.springframework.beans.BeanUtils;
@@ -29,7 +31,7 @@ public class UpdateGroupDialog extends Dialog {
         FormLayout formLayout = new FormLayout();
 
         TextField txtDescription = new TextField(getMessage("update_group_dialog.description"));
-        txtDescription.setValue(group.getDescription());
+        txtDescription.setValue(Objects.toString(group.getDescription(), ""));
         formLayout.setColspan(txtDescription, 2);
 
         formLayout.add(txtDescription);

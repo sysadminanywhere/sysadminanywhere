@@ -4,6 +4,8 @@ import com.sysadminanywhere.common.directory.dto.FreeIpaGroupSettings;
 import com.sysadminanywhere.common.directory.dto.OpenLdapDescriptionDto;
 import com.sysadminanywhere.common.directory.dto.OpenLdapUserDto;
 import com.sysadminanywhere.service.DirectoryBrowseService.LdapCatalog;
+import com.vaadin.flow.component.Component;
+import com.vaadin.flow.component.tabs.TabSheet;
 import com.vaadin.flow.component.checkbox.Checkbox;
 import com.vaadin.flow.component.dialog.Dialog;
 import com.vaadin.flow.component.formlayout.FormLayout;
@@ -82,11 +84,16 @@ final class LdapEntryEditor {
 
     private Dialog freeIpaUser(String name) {
         var original = catalog.details(false, name);
-        var form = new FormLayout();
+        var tabs = new TabSheet();
+        var names = new FormLayout();
+        var main = new FormLayout();
+        tabs.add(text.apply("update_user_dialog.tab_name"), names);
+        tabs.add(text.apply("update_user_dialog.tab_main"), main);
         Map<String, TextField> fields = new LinkedHashMap<>();
         for (String key : List.of("cn", "givenname", "sn", "mail", "homedirectory", "loginshell")) {
             var values = original.getOrDefault(key, List.of());
             String label = switch (key) {
+                case "cn" -> "update_user_dialog.display_name";
                 case "givenname" -> "update_user_dialog.first_name";
                 case "sn" -> "update_user_dialog.last_name";
                 case "mail" -> "update_user_dialog.email";
@@ -94,11 +101,16 @@ final class LdapEntryEditor {
             };
             var input = field(label, String.join(", ", values), 1024);
             input.setReadOnly(values.size() > 1);
+            input.setRequired(key.equals("cn") || key.equals("givenname") || key.equals("sn"));
             fields.put(key, input);
+            var form = switch (key) {
+                case "cn", "givenname", "sn" -> names;
+                default -> main;
+            };
             form.add(input);
             if (key.equals("cn")) form.setColspan(input, 2);
         }
-        return editor(false, name, form, () -> {
+        return editor(false, name, tabs, () -> {
             Map<String, String> changes = new LinkedHashMap<>();
             fields.forEach((key, input) -> {
                 if (!input.isReadOnly() && !input.getValue().equals(String.join(", ", original.getOrDefault(key, List.of())))) {
@@ -140,7 +152,7 @@ final class LdapEntryEditor {
         });
     }
 
-    private Dialog editor(boolean group, String name, FormLayout form, Supplier<String> save) {
+    private Dialog editor(boolean group, String name, Component form, Supplier<String> save) {
         return DirectoryEditor.form(group, name, form, text, error -> {
             String key;
             try {

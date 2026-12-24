@@ -10,6 +10,14 @@ final class CatalogSnapshot {
     private static final int PAGE_SIZE = 100;
     private CatalogPage snapshot;
 
+    int pageOf(String name, int fallback) {
+        var entries = snapshot.entries();
+        for (int i = 0; i < entries.size(); i++) {
+            if (entries.get(i).name().equals(name)) return i / PAGE_SIZE;
+        }
+        return Math.min(fallback, Math.max(0, entries.size() - 1) / PAGE_SIZE);
+    }
+
     void clear() {
         snapshot = null;
     }

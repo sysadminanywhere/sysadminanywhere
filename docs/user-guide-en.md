@@ -31,7 +31,15 @@ In FreeIPA and OpenLDAP, administrators can select users, open **⋯**, and add 
 
 **Retry rejected changes** asks for confirmation again for explicitly rejected entries only. If the response was lost or processing stopped, check the records first. Successful and skipped operations are excluded from the retry.
 
-**Editing users and groups.** Open a card and select **Edit**. Check the object name in the heading. **Save** submits changes and **Cancel** closes the form without writing. If the server rejects an update, the form retains the draft. If the entry changed, reopen the editor to review current values.
+**Editing users and groups.** Open a card and select **Edit**. Check the object name in the heading. **Save** submits changes and **Cancel** closes the form without writing. When you start editing from a card, cancelling returns you to that card. A successful write displays a notification and refreshes the card. If the server rejects an update, the form retains the draft. If the entry changed, reopen the editor to review current values.
+
+**Returning to results.** In FreeIPA and OpenLDAP, use the list menu item or the browser Back button. The application reruns the last applied search, restores sorting and opens the page containing the entry. If the entry is gone, focus returns to the search box. An unsubmitted search draft is kept separately. Sorting covers all retrieved results up to the directory limit. In AD, Back restores filters, sorting and position in the lazy-loaded grid. Bulk selections are cleared. Saved state is available only in the current session.
+
+User and group cards open on a separate page in all four directories. In FreeIPA, OpenLDAP and Entra ID, use the top menu to refresh the card, return to the list or edit the entry if permitted. The link includes the entry identifier. Reloading the page checks access and requests the data again. The group table shows direct members. FreeIPA shows direct and indirect relationships in separate lists. On a user card, you can distinguish direct group membership from membership through nested groups. OpenLDAP also supports viewing effective membership. In Entra ID, available data depends on Microsoft Graph permissions.
+
+In FreeIPA, OpenLDAP and Entra ID, the user header shows a large avatar with initials. Group descriptions appear below the group name when the directory supplies them.
+
+In the FreeIPA user editor, the **Name** tab contains the display name (cn), first name and last name. Open **Main** to review email, home directory and login shell. Fields with multiple values are read-only. In the group editor, you can change the description while keeping the current POSIX settings.
 
 - Active Directory provides user profile tabs and a group description.
 - FreeIPA supports single-valued profile fields, group descriptions and POSIX group IDs. Conversion to a POSIX group requires explicit selection.

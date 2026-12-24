@@ -4,6 +4,8 @@ import com.sysadminanywhere.common.directory.model.UserEntry;
 import com.sysadminanywhere.service.LocaleService;
 import com.sysadminanywhere.service.UsersService;
 import org.springframework.context.MessageSource;
+
+import java.util.Objects;
 import com.vaadin.flow.component.button.Button;
 import com.sysadminanywhere.views.management.DirectoryEditor;
 import org.springframework.beans.BeanUtils;
@@ -44,16 +46,16 @@ public class UpdateUserDialog extends Dialog {
 
         TextField txtDisplayName = new TextField(getMessage("update_user_dialog.display_name"));
         formMain.setColspan(txtDisplayName, 2);
-        txtDisplayName.setValue(user.getDisplayName());
+        txtDisplayName.setValue(Objects.toString(user.getDisplayName(), ""));
         txtDisplayName.setRequired(true);
 
         TextField txtFirstName = new TextField(getMessage("update_user_dialog.first_name"));
-        txtFirstName.setValue(user.getFirstName());
+        txtFirstName.setValue(Objects.toString(user.getFirstName(), ""));
         txtFirstName.setRequired(true);
         TextField txtInitials = new TextField(getMessage("update_user_dialog.initials"));
-        txtInitials.setValue(user.getInitials());
+        txtInitials.setValue(Objects.toString(user.getInitials(), ""));
         TextField txtLastName = new TextField(getMessage("update_user_dialog.last_name"));
-        txtLastName.setValue(user.getLastName());
+        txtLastName.setValue(Objects.toString(user.getLastName(), ""));
         txtLastName.setRequired(true);
 
         formName.add(txtDisplayName, txtFirstName, txtInitials, txtLastName);
@@ -61,60 +63,60 @@ public class UpdateUserDialog extends Dialog {
         // Main
 
         TextField txtTitle = new TextField(getMessage("update_user_dialog.job_title"));
-        txtTitle.setValue(user.getTitle());
+        txtTitle.setValue(Objects.toString(user.getTitle(), ""));
 
         TextField txtOffice = new TextField(getMessage("update_user_dialog.office"));
-        txtOffice.setValue(user.getOffice());
+        txtOffice.setValue(Objects.toString(user.getOffice(), ""));
 
         TextField txtDepartment = new TextField(getMessage("update_user_dialog.department"));
-        txtDepartment.setValue(user.getDepartment());
+        txtDepartment.setValue(Objects.toString(user.getDepartment(), ""));
 
         TextField txtCompany = new TextField(getMessage("update_user_dialog.company"));
-        txtCompany.setValue(user.getCompany());
+        txtCompany.setValue(Objects.toString(user.getCompany(), ""));
 
         TextField txtTelephone = new TextField(getMessage("update_user_dialog.telephone"));
-        txtTelephone.setValue(user.getOfficePhone());
+        txtTelephone.setValue(Objects.toString(user.getOfficePhone(), ""));
 
         TextField txtEmailAddress = new TextField(getMessage("update_user_dialog.email"));
-        txtEmailAddress.setValue(user.getEmailAddress());
+        txtEmailAddress.setValue(Objects.toString(user.getEmailAddress(), ""));
 
         TextField txtHomePage = new TextField(getMessage("update_user_dialog.home_page"));
-        txtHomePage.setValue(user.getHomePage());
+        txtHomePage.setValue(Objects.toString(user.getHomePage(), ""));
 
         TextField txtDescription = new TextField(getMessage("update_user_dialog.description"));
-        txtDescription.setValue(user.getDescription());
+        txtDescription.setValue(Objects.toString(user.getDescription(), ""));
 
         formMain.add(txtTitle, txtOffice, txtDepartment, txtCompany, txtTelephone, txtEmailAddress, txtHomePage, txtDescription);
 
         // Address
 
         TextField txtStreetAddress = new TextField(getMessage("update_user_dialog.street"));
-        txtStreetAddress.setValue(user.getStreetAddress());
+        txtStreetAddress.setValue(Objects.toString(user.getStreetAddress(), ""));
 
         TextField txtPOBox = new TextField(getMessage("update_user_dialog.po_box"));
-        txtPOBox.setValue(user.getPOBox());
+        txtPOBox.setValue(Objects.toString(user.getPOBox(), ""));
 
         TextField txtCity = new TextField(getMessage("update_user_dialog.city"));
-        txtCity.setValue(user.getCity());
+        txtCity.setValue(Objects.toString(user.getCity(), ""));
 
         TextField txtState = new TextField(getMessage("update_user_dialog.state"));
-        txtState.setValue(user.getState());
+        txtState.setValue(Objects.toString(user.getState(), ""));
 
         TextField txtPostalCode = new TextField(getMessage("update_user_dialog.postal_code"));
-        txtPostalCode.setValue(user.getPostalCode());
+        txtPostalCode.setValue(Objects.toString(user.getPostalCode(), ""));
 
         formAddress.add(txtStreetAddress, txtPOBox, txtCity, txtState, txtPostalCode);
 
         // Telephones
 
         TextField txtHomePhone = new TextField(getMessage("update_user_dialog.home_phone"));
-        txtHomePhone.setValue(user.getHomePhone());
+        txtHomePhone.setValue(Objects.toString(user.getHomePhone(), ""));
 
         TextField txtMobilePhone = new TextField(getMessage("update_user_dialog.mobile_phone"));
-        txtMobilePhone.setValue(user.getMobilePhone());
+        txtMobilePhone.setValue(Objects.toString(user.getMobilePhone(), ""));
 
         TextField txtFax = new TextField(getMessage("update_user_dialog.fax"));
-        txtFax.setValue(user.getFax());
+        txtFax.setValue(Objects.toString(user.getFax(), ""));
 
         formTelephones.add(txtHomePhone, txtMobilePhone, txtFax);
 

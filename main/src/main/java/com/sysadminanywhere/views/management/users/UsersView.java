@@ -13,6 +13,7 @@ import com.sysadminanywhere.service.UsersService;
 import com.sysadminanywhere.service.DirectoryBrowseService;
 import com.sysadminanywhere.views.management.CatalogListController;
 import com.sysadminanywhere.views.management.DirectoryList;
+import com.sysadminanywhere.views.management.DirectoryReturn;
 import com.sysadminanywhere.service.GroupsService;
 import com.vaadin.flow.component.Component;
 import com.vaadin.flow.component.button.Button;
@@ -32,6 +33,8 @@ import com.vaadin.flow.component.notification.Notification;
 import com.vaadin.flow.component.notification.NotificationVariant;
 import com.vaadin.flow.component.upload.Upload;
 import com.vaadin.flow.router.HasDynamicTitle;
+import com.vaadin.flow.router.BeforeEnterEvent;
+import com.vaadin.flow.router.BeforeEnterObserver;
 import com.vaadin.flow.router.Route;
 import com.vaadin.flow.router.RouteAlias;
 import com.vaadin.flow.spring.data.VaadinSpringDataHelpers;
@@ -49,13 +52,14 @@ import java.util.List;
 @RouteAlias("management/openldap")
 @Uses(Icon.class)
 @Uses(Upload.class)
-public class UsersView extends Div implements MenuControl, HasDynamicTitle {
+public class UsersView extends Div implements MenuControl, HasDynamicTitle, BeforeEnterObserver {
     public static final String ROUTE = "management/users";
 
     private final Span directoryError = new Span();
     private Grid<UserEntry> grid;
 
     private final Filters filters;
+    private String appliedFilter = "";
     private final UsersService usersService;
     private final GroupsService groupsService;
     private final MessageSource messageSource;
@@ -85,7 +89,6 @@ public class UsersView extends Div implements MenuControl, HasDynamicTitle {
         if (browsing.catalog() != null) {
             catalog = new CatalogListController(false, browsing.catalog(), authenticatedUser, messageSource, localeService);
             filters = null;
-            add(catalog.list());
             return;
         }
         catalog = null;
@@ -102,6 +105,27 @@ public class UsersView extends Div implements MenuControl, HasDynamicTitle {
 
     private String getMessage(String key, Object... arguments) {
         return messageSource.getMessage(key, arguments, localeService.getCurrentLocale());
+    }
+
+    @Override
+    public void beforeEnter(BeforeEnterEvent event) {
+        if (catalog == null) {
+            var state = DirectoryReturn.find(event.getLocation().getQueryParameters(), "AD", ROUTE);
+            if (state != null) {
+                appliedFilter = state.query();
+                filters.nameField().setValue(state.draft());
+                filters.availability.setValue(state.availability());
+                filters.setAiFilter(state.aiFilter());
+                state.restoreSort(grid);
+                grid.addAttachListener(attach -> {
+                    grid.getLazyDataView().setItemCountEstimate(state.position() + 2 * grid.getPageSize());
+                    state.focus(grid, state.position());
+                });
+            }
+            return;
+        }
+        removeAll();
+        add(catalog.content(event.getLocation().getQueryParameters()));
     }
 
     @Override
@@ -220,18 +244,26 @@ public class UsersView extends Div implements MenuControl, HasDynamicTitle {
         DirectoryList.configureGrid(grid, false, getMessage("common.cn"), UserEntry::getCn, UserEntry::isDisabled);
         grid.addColumn("description").setHeader(getMessage("common.description")).setAutoWidth(true);
 
+        var positions = new java.util.WeakHashMap<UserEntry, Integer>();
         grid.addItemClickListener(item -> {
-            grid.getUI().ifPresent(ui ->
-                    ui.navigate("management/users/" + item.getItem().getCn() + "/details"));
+            grid.getUI().ifPresent(ui -> {
+                String name = item.getItem().getCn();
+                String key = DirectoryReturn.capture(grid, "AD", ROUTE, appliedFilter, filters.nameField().getValue(),
+                        filters.availability.getValue(), filters.aiFilter,
+                        positions.getOrDefault(item.getItem(), 0), name).remember(ui);
+                ui.navigate(ROUTE + "/" + name + "/details", DirectoryReturn.listParameters(key));
+            });
         });
 
         grid.setItems(query -> {
             try {
                 var page = browsing.activeDirectory().users(
                         PageRequest.of(query.getPage(), query.getPageSize(), VaadinSpringDataHelpers.toSpringDataSort(query)),
-                        filters.getFilters());
+                        appliedFilter);
                 directoryError.setVisible(false);
-                return page.stream();
+                var rows = page.getContent();
+                for (int i = 0; i < rows.size(); i++) positions.put(rows.get(i), query.getOffset() + i);
+                return rows.stream();
             } catch (RuntimeException exception) {
             org.slf4j.LoggerFactory.getLogger(getClass()).warn("Directory load failed", exception);
                 directoryError.setVisible(true);
@@ -243,6 +275,12 @@ public class UsersView extends Div implements MenuControl, HasDynamicTitle {
     }
 
     private void refreshGrid() {
+        String query = filters.getFilters();
+        if (!query.equals(appliedFilter)) {
+            grid.deselectAll();
+            appliedFilter = query;
+            grid.scrollToStart();
+        }
         grid.getDataProvider().refreshAll();
     }
 
@@ -358,6 +396,7 @@ public class UsersView extends Div implements MenuControl, HasDynamicTitle {
     }
 
     public String getPageTitle() {
+        if (catalog != null && catalog.showingCard()) return getMessage("user_details_view.title");
         return getMessage("users_view.title");
     }
 

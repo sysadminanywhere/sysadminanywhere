@@ -1697,16 +1697,25 @@ public class LdapService {
         if (freeIpa.enabled()) return authenticateFreeIpa(username, password, serviceContext);
         if (openLdap.enabled()) return authenticateOpenLdap(username, password, serviceContext);
 
-        return execute(conn -> {
-            conn.bind(userConnectionManager.createBindRequest(username, password));
-            Entry account = findBoundAccount(conn, username);
-            List<String> groups = memberOf(account);
-            List<String> roles = rolePolicy.roles(username, groups, defaultNamingContext);
-            vaultService.savePassword(serviceContext, username, password);
-            userConnectionManager.retireConnection(serviceContext, username);
-            String jwt = jwtService.generateToken(username, roles, serviceContext, groups);
-            return new JwtResponse(jwt, username, roles);
-        });
+        if (username == null || username.isBlank() || password == null || password.isBlank()) {
+            throw new BadCredentialsException("Missing directory credentials");
+        }
+        try {
+            return withConnection(conn -> {
+                bindAccount(conn, userConnectionManager.createBindRequest(username, password));
+                Entry account = findBoundAccount(conn, username);
+                List<String> groups = memberOf(account);
+                List<String> roles = rolePolicy.roles(username, groups, defaultNamingContext);
+                vaultService.savePassword(serviceContext, username, password);
+                userConnectionManager.retireConnection(serviceContext, username);
+                String jwt = jwtService.generateToken(username, roles, serviceContext, groups);
+                return new JwtResponse(jwt, username, roles);
+            });
+        } catch (BadCredentialsException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            throw new AuthenticationServiceException("Active Directory authentication service unavailable", ex);
+        }
     }
 
     private JwtResponse authenticateFreeIpa(String login, String password, String service) {
@@ -1757,7 +1766,11 @@ public class LdapService {
     }
 
     private void bindCatalogUser(LdapConnection connection, Dn dn, String password) throws LdapException {
-        BindResponse response = connection.bind(userConnectionManager.createBindRequest(dn.getName(), password));
+        bindAccount(connection, userConnectionManager.createBindRequest(dn.getName(), password));
+    }
+
+    static void bindAccount(LdapConnection connection, BindRequest request) throws LdapException {
+        BindResponse response = connection.bind(request);
         ResultCodeEnum result = response.getLdapResult().getResultCode();
         if (result == ResultCodeEnum.INVALID_CREDENTIALS || result == ResultCodeEnum.UNWILLING_TO_PERFORM) {
             throw new BadCredentialsException("Invalid LDAP credentials");

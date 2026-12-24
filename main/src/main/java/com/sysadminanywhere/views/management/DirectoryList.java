@@ -26,16 +26,18 @@ public final class DirectoryList extends VerticalLayout {
         setSizeFull();
     }
 
-    public static <T> void configureGrid(Grid<T> grid, boolean groups, String header, Function<T, String> name,
+    public static <T> Grid.Column<T> configureGrid(Grid<T> grid, boolean groups, String header, Function<T, String> name,
                                          Function<T, Boolean> disabled) {
         grid.addThemeVariants(GridVariant.LUMO_ROW_STRIPES, GridVariant.LUMO_NO_BORDER);
         grid.addClassNames(LumoUtility.Border.TOP, LumoUtility.BorderColor.CONTRAST_10);
-        grid.addColumn(new ComponentRenderer<>(entry -> {
+        return grid.addColumn(new ComponentRenderer<>(entry -> {
             var icon = new SvgIcon(groups ? "icons/group.svg" : "icons/user.svg");
             Boolean state = groups ? null : disabled.apply(entry);
             if (state == null) icon.setColor("grey");
             else icon.addClassName(state ? "disabled-object-icon" : "enabled-object-icon");
-            var row = new HorizontalLayout(icon, new Span(name.apply(entry)));
+            String label = java.util.Objects.toString(name.apply(entry), "");
+            var row = new HorizontalLayout(icon, new Span(label));
+            row.getElement().setAttribute("data-directory-entry", label);
             row.setAlignItems(FlexComponent.Alignment.CENTER);
             return row;
         })).setHeader(header).setAutoWidth(true);
@@ -79,7 +81,7 @@ public final class DirectoryList extends VerticalLayout {
             searchButton.addClickShortcut(Key.ENTER);
         }
 
-        TextField nameField() {
+        public TextField nameField() {
             return cn;
         }
     }

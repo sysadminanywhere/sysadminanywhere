@@ -3,6 +3,7 @@ package com.sysadminanywhere.views.management.groups;
 import com.sysadminanywhere.control.MemberOf;
 import com.sysadminanywhere.control.Members;
 import com.sysadminanywhere.control.MenuControl;
+import com.sysadminanywhere.security.UiAuthorization;
 import com.sysadminanywhere.domain.MenuHelper;
 import com.sysadminanywhere.common.directory.model.GroupEntry;
 import com.sysadminanywhere.service.GroupsService;
@@ -30,6 +31,8 @@ import com.vaadin.flow.router.BeforeEnterEvent;
 import com.vaadin.flow.router.BeforeEnterObserver;
 import com.vaadin.flow.router.HasDynamicTitle;
 import com.vaadin.flow.router.Route;
+import com.vaadin.flow.router.QueryParameters;
+import com.sysadminanywhere.views.management.DirectoryReturn;
 import jakarta.annotation.security.RolesAllowed;
 
 @RolesAllowed({"ADMIN", "READER"})
@@ -40,6 +43,7 @@ import jakarta.annotation.security.RolesAllowed;
 public class GroupDetailsView extends Div implements BeforeEnterObserver, MenuControl, HasDynamicTitle {
 
     private String id;
+    private QueryParameters back = QueryParameters.empty();
     private final GroupsService groupsService;
     private final MessageSource messageSource;
     private final LocaleService localeService;
@@ -54,6 +58,7 @@ public class GroupDetailsView extends Div implements BeforeEnterObserver, MenuCo
 
     @Override
     public void beforeEnter(BeforeEnterEvent event) {
+        back = DirectoryReturn.listParameters(event.getLocation().getQueryParameters());
         id = event.getRouteParameters().get("id").
                 orElse(null);
 
@@ -162,6 +167,9 @@ public class GroupDetailsView extends Div implements BeforeEnterObserver, MenuCo
     @Override
     public MenuBar getMenu() {
         MenuBar menuBar = new MenuBar();
+        menuBar.addItem(getMessage("groups_view.title"),
+                event -> getUI().ifPresent(ui -> ui.navigate(GroupsView.ROUTE, back)));
+        if (!UiAuthorization.isAdmin()) return menuBar;
         MenuHelper.createIconItem(menuBar, "/icons/pencil.svg", getMessage("common.edit"), event -> {
             updateDialog().open();
         });

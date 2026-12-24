@@ -33,3 +33,149 @@ services:
       - N8N_BASIC_AUTH_PASSWORD=password
       - N8N_ENDPOINT_WEBHOOK=true
       - N8N_PROTOCOL=http
+
+  directory:
+    image: sysadminanywhere/directory:${SYSADMINANYWHERE_VERSION:-5.5.0}
+    container_name: directory
+    environment:
+      SERVER_PORT: 8080
+      DIRECTORY_PROVIDER: ${DIRECTORY_PROVIDER:-AD}
+      FREEIPA_BASE_DN: ${FREEIPA_BASE_DN:-}
+      FREEIPA_READER_GROUP_DNS: ${FREEIPA_READER_GROUP_DNS:-}
+      FREEIPA_API_URL: ${FREEIPA_API_URL:-}
+      OPENLDAP_USERS_DN: ${OPENLDAP_USERS_DN:-}
+      OPENLDAP_GROUPS_DN: ${OPENLDAP_GROUPS_DN:-}
+      OPENLDAP_USER_RDN: ${OPENLDAP_USER_RDN:-uid}
+      OPENLDAP_USER_OBJECT_CLASS: ${OPENLDAP_USER_OBJECT_CLASS:-inetOrgPerson}
+      OPENLDAP_OU_BASE_DN: ${OPENLDAP_OU_BASE_DN:-}
+      OPENLDAP_POLICY_BASE_DN: ${OPENLDAP_POLICY_BASE_DN:-}
+      OPENLDAP_READER_GROUP_DNS: ${OPENLDAP_READER_GROUP_DNS:-}
+      LDAP_SERVER: ${LDAP_SERVER:-localhost}
+      LDAP_PORT: ${LDAP_PORT:-389}
+      LDAP_USE_SSL: ${LDAP_USE_SSL:-false}
+      LDAP_VERIFY_CERTIFICATE: ${LDAP_VERIFY_CERTIFICATE:-false}
+      LDAP_ADMIN_GROUP_DNS: ${LDAP_ADMIN_GROUP_DNS:-}
+      LDAP_ADMIN_USERS: ${LDAP_ADMIN_USERS:-}
+      LDAP_WMI_READ_USERS: ${LDAP_WMI_READ_USERS:-}
+      DIRECTORY_AUDIT_JOURNAL_PATH: ${DIRECTORY_AUDIT_JOURNAL_PATH:-/data/change-journal.json}
+      DIRECTORY_AUDIT_JOURNAL_MAX_ENTRIES: ${DIRECTORY_AUDIT_JOURNAL_MAX_ENTRIES:-10000}
+      API_TOKENS_CONFIG_PATH: ${API_TOKENS_CONFIG_PATH:-/data/api-tokens.json}
+      VAULT_URI: http://vault-dev:8200
+      VAULT_TOKEN: ${VAULT_TOKEN:-myroottoken}
+      JWT_SECRET: ${JWT_SECRET:-MySuperSecretKeyForJWTValidation123456}
+      SPRING_PROFILES_ACTIVE: dev
+    depends_on:
+      - vault-dev
+    restart: unless-stopped
+    volumes:
+      - directory_change_journal:/data
+
+  inventory:
+    image: sysadminanywhere/inventory:${SYSADMINANYWHERE_VERSION:-5.5.0}
+    container_name: inventory
+    environment:
+      PORT: 8080
+      DB_ADDRESS: db-dev
+      DB_PORT: 5432
+      DB_BASE: inventory
+      DB_USER: ${DB_USER:-postgres}
+      DB_PASSWORD: ${DB_PASSWORD:-password}
+      DIRECTORY_SERVICE: http://directory:8080
+      DIRECTORY_AUTH_MAX_ATTEMPTS: ${DIRECTORY_AUTH_MAX_ATTEMPTS:-5}
+      DIRECTORY_AUTH_RETRY_DELAY_MS: ${DIRECTORY_AUTH_RETRY_DELAY_MS:-3000}
+      SCAN_CRON: ${INVENTORY_SCAN_CRON}
+      LDAP_USERNAME: ${INVENTORY_USERNAME:-}
+      LDAP_PASSWORD: ${INVENTORY_PASSWORD:-}
+      JWT_SECRET: ${JWT_SECRET:-MySuperSecretKeyForJWTValidation123456}
+      SPRING_PROFILES_ACTIVE: dev
+    ports:
+      - "8082:8080"
+    depends_on:
+      db-dev:
+        condition: service_healthy
+      directory:
+        condition: service_started
+    restart: unless-stopped
+
+  incident:
+    image: sysadminanywhere/incident:${SYSADMINANYWHERE_VERSION:-5.5.0}
+    container_name: incident
+    environment:
+      PORT: 8080
+      DB_ADDRESS: db-dev
+      DB_PORT: 5432
+      DB_BASE: incident
+      DB_USER: ${DB_USER:-postgres}
+      DB_PASSWORD: ${DB_PASSWORD:-password}
+      DIRECTORY_SERVICE: http://directory:8080
+      SCAN_CRON: ${WEF_SCAN_CRON}
+      WEF_SERVER: ${WEF_SERVER:-}
+      WEF_PORT: ${WEF_PORT:-}
+      WEF_USERNAME: ${WEF_USERNAME:-}
+      WEF_PASSWORD: ${WEF_PASSWORD:-}
+      WEF_USE_SSL: ${WEF_USE_SSL:-false}
+      JWT_SECRET: ${JWT_SECRET:-MySuperSecretKeyForJWTValidation123456}
+      SPRING_PROFILES_ACTIVE: dev
+    depends_on:
+      db-dev:
+        condition: service_healthy
+      directory:
+        condition: service_started
+    restart: unless-stopped
+
+  sysadminanywhere:
+    image: sysadminanywhere/sysadminanywhere:${SYSADMINANYWHERE_VERSION:-5.5.0}
+    container_name: sysadminanywhere
+    ports:
+      - "8080:8080"
+    environment:
+      DIRECTORY_PROVIDER: ${DIRECTORY_PROVIDER:-AD}
+      ENTRA_TENANT_ID: ${ENTRA_TENANT_ID:-}
+      ENTRA_CLIENT_ID: ${ENTRA_CLIENT_ID:-}
+      ENTRA_CLIENT_SECRET: ${ENTRA_CLIENT_SECRET:-}
+      ENTRA_REDIRECT_URI: ${ENTRA_REDIRECT_URI:-}
+      ENTRA_EDIT_USERS: ${ENTRA_EDIT_USERS:-false}
+      ENTRA_EDIT_GROUPS: ${ENTRA_EDIT_GROUPS:-false}
+      DB_ADDRESS: db-dev
+      DB_PORT: 5432
+      DB_BASE: ${DB_NAME:-sysadminanywhere}
+      DB_USER: ${DB_USER:-postgres}
+      DB_PASSWORD: ${DB_PASSWORD:-password}
+      DIRECTORY_SERVICE: http://directory:8080
+      INVENTORY_SERVICE: http://inventory:8080
+      INCIDENT_SERVICE: http://incident:8080
+      JWT_SECRET: ${JWT_SECRET:-MySuperSecretKeyForJWTValidation123456}
+      N8N_HOST: http://n8n:5678
+      N8N_API_KEY: ${N8N_API_KEY:-}
+      REPORTS_SCHEDULER_CONFIG_PATH: ${REPORTS_SCHEDULER_CONFIG_PATH:-/data/scheduled-reports.json}
+      REPORTS_SCHEDULER_RUNS_PATH: ${REPORTS_SCHEDULER_RUNS_PATH:-/data/scheduled-report-runs.json}
+      REPORTS_DIRECTORY_API_TOKEN: ${REPORTS_DIRECTORY_API_TOKEN:-}
+      REPORTS_SCHEDULER_OUTPUT_DIR: ${REPORTS_SCHEDULER_OUTPUT_DIR:-/data/scheduled-reports}
+      WEBHOOKS_CONFIG_PATH: ${WEBHOOKS_CONFIG_PATH:-/data/webhooks.json}
+      MAIL_HOST: ${MAIL_HOST:-}
+      MAIL_PORT: ${MAIL_PORT:-587}
+      MAIL_USERNAME: ${MAIL_USERNAME:-}
+      MAIL_PASSWORD: ${MAIL_PASSWORD:-}
+      MAIL_SMTP_AUTH: ${MAIL_SMTP_AUTH:-true}
+      MAIL_SMTP_STARTTLS: ${MAIL_SMTP_STARTTLS:-true}
+      ALLOWED_USERS: ${ALLOWED_USERS:-}
+      ALLOWED_GROUPS: ${ALLOWED_GROUPS:-}
+    depends_on:
+      db-dev:
+        condition: service_healthy
+      directory:
+        condition: service_started
+      inventory:
+        condition: service_started
+      incident:
+        condition: service_started
+    volumes:
+      - report_scheduler_data:/data
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  vault_data:
+  n8n_data:
+  directory_change_journal:
+  report_scheduler_data:

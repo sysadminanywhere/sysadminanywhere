@@ -17,6 +17,8 @@ final class CatalogPages {
         next = requests.contains(continuation) ? null : continuation;
     }
 
+    int index() { return Math.max(0, requests.size() - 1); }
+
     boolean hasPrevious() { return requests.size() > 1; }
 
     URI previous() { return hasPrevious() ? requests.get(requests.size() - 2) : null; }

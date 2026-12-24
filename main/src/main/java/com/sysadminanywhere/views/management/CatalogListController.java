@@ -4,13 +4,11 @@ import com.sysadminanywhere.common.directory.dto.DirectorySearchResult.Entry;
 import com.sysadminanywhere.security.AuthenticatedUser;
 import com.sysadminanywhere.security.UiAuthorization;
 import com.sysadminanywhere.service.DirectoryBrowseService.CatalogAdapter;
-import com.sysadminanywhere.service.DirectoryBrowseService.EntraCatalog;
-import org.springframework.security.access.AccessDeniedException;
-import java.util.UUID;
 import com.sysadminanywhere.service.DirectoryBrowseService.LdapCatalog;
 import com.sysadminanywhere.service.LocaleService;
+import com.vaadin.flow.component.Component;
+import com.vaadin.flow.router.QueryParameters;
 import com.vaadin.flow.component.button.Button;
-import com.vaadin.flow.component.dialog.Dialog;
 import com.vaadin.flow.component.grid.Grid;
 import com.vaadin.flow.component.grid.GridVariant;
 import com.vaadin.flow.component.html.H3;
@@ -23,8 +21,9 @@ import org.springframework.context.MessageSource;
 import org.springframework.security.oauth2.core.OAuth2AuthorizationException;
 import org.springframework.web.client.RestClientException;
 
-import java.util.List;
 import java.util.Map;
+import java.util.Comparator;
+import com.sysadminanywhere.service.DirectoryBrowseService.CatalogPage;
 import java.net.URI;
 
 public final class CatalogListController {
@@ -36,14 +35,17 @@ public final class CatalogListController {
     private final TextField search;
     private final DirectoryList list;
     private final Span status = new Span();
-    private final Span detailsError = new Span();
+    private final LdapDirectoryActions actions;
+    private CatalogCard card;
     private final Grid<Entry> entries = new Grid<>();
     private final Button nextPage;
     private final VerticalLayout membership = new VerticalLayout();
     private final H3 memberTitle = new H3();
     private final Span memberStatus = new Span();
+    private Entry memberGroup;
     private final Grid<Entry> members = new Grid<>();
     private final Button nextMembers;
+    private DirectoryReturn pending;
     private String activeSearch = "";
     private final CatalogSnapshot searchSnapshot = new CatalogSnapshot();
     private final CatalogSnapshot memberSnapshot = new CatalogSnapshot();
@@ -76,16 +78,20 @@ public final class CatalogListController {
         entries.getElement().setAttribute("aria-label", text(groups ? "main_layout.groups" : "main_layout.users"));
         bulk = !groups && ldap != null && UiAuthorization.isAdmin()
                 ? new LdapBulkAccounts(entries, ldap.client(), ldap.provider(), this::text, this::search) : null;
-        DirectoryList.configureGrid(entries, groups, text(entra ? "common.name" : groups ? "common.cn" : "catalog.login"), entra ? Entry::displayName : Entry::name,
+        var nameColumn = DirectoryList.configureGrid(entries, groups, text(entra ? "common.name" : groups ? "common.cn" : "catalog.login"), entra ? Entry::displayName : Entry::name,
                 Entry::disabled);
+        if (!entra) sortable(nameColumn, "name", Entry::name);
         if (!groups && !entra) {
-            entries.addColumn(Entry::displayName).setHeader(text("catalog.display_name")).setAutoWidth(true);
+            sortable(entries.addColumn(Entry::displayName).setHeader(text("catalog.display_name")).setAutoWidth(true),
+                    "display", Entry::displayName);
         }
-        entries.addColumn(Entry::detail).setHeader(text(groups ? "common.description"
+        var detailColumn = entries.addColumn(Entry::detail).setHeader(text(groups ? "common.description"
                 : entra ? "entra.sign_in_name" : "catalog.email")).setAutoWidth(true);
+        if (!entra) sortable(detailColumn, "detail", Entry::detail);
         if (!groups && ldap != null && ldap.provider().equals("freeipa")) {
-            entries.addColumn(entry -> text(stateKey(entry.disabled())))
+            var stateColumn = entries.addColumn(entry -> text(stateKey(entry.disabled())))
                     .setHeader(text("freeipa.account_status")).setAutoWidth(true);
+            sortable(stateColumn, "state", entry -> text(stateKey(entry.disabled())));
         }
         entries.setMinHeight("14rem");
         entries.getElement().getStyle().set("flex", "1 0 14rem");
@@ -94,10 +100,10 @@ public final class CatalogListController {
         list = new DirectoryList(text("common.filters"), filters, status, entries);
 
         previousMembers = new Button(text("catalog.previous_page"),
-                event -> loadMembers(entries.asSingleSelect().getValue(), memberPages.previous()));
+                event -> loadMembers(memberGroup, memberPages.previous()));
         previousMembers.setVisible(false);
         nextMembers = new Button(text("catalog.next_page"),
-                event -> loadMembers(entries.asSingleSelect().getValue(), memberPages.next()));
+                event -> loadMembers(memberGroup, memberPages.next()));
         if (groups) {
             setupGrid(members, text("catalog.member_name"));
             members.addColumn(Entry::displayName).setHeader(text(entra ? "common.name"
@@ -113,15 +119,26 @@ public final class CatalogListController {
             membership.add(memberTitle, memberStatus, members, previousMembers, nextMembers);
             entries.asSingleSelect().addValueChangeListener(event -> loadMembers(event.getValue(), null));
         }
-        LdapDirectoryActions actions = ldap == null ? null : new LdapDirectoryActions(ldap, groups, entries, members, membership, this::search, () -> {
+        actions = ldap == null ? null : new LdapDirectoryActions(ldap, groups, entries, members, membership, this::search, () -> {
                 search.clear();
                 search();
-            }, entry -> loadMembers(entry, null), user, messages, locale);
+            }, () -> memberGroup, entry -> {
+                if (card != null) card.reload();
+                else loadMembers(entry, null);
+            }, user, messages, locale);
         var details = new Button(text("common.details"), event -> {
             Entry entry = entries.asSingleSelect().getValue();
             if (entry == null) return;
-            if (ldap != null && "freeipa".equals(ldap.provider())) actions.openFreeIpaDetails();
-            else openDetails(entry, actions);
+            entries.getUI().ifPresent(ui -> {
+                String route = CatalogCard.route(groups);
+                var parameters = QueryParameters.simple(Map.of("details", entry.name()));
+                if (ldap != null) {
+                    var state = DirectoryReturn.capture(entries, ldap.provider(), route, activeSearch,
+                            search.getValue(), null, null, pages.index(), entry.name());
+                    parameters = DirectoryReturn.cardParameters(state.remember(ui), entry.name());
+                }
+                ui.navigate(route, parameters);
+            });
         });
         details.setEnabled(false);
         entries.asSingleSelect().addValueChangeListener(event -> details.setEnabled(event.getValue() != null));
@@ -130,15 +147,36 @@ public final class CatalogListController {
             entries.select(event.getItem());
             details.click();
         });
-        if (entra || "openldap".equals(ldap.provider())) {
-            detailsError.getElement().setAttribute("role", "alert");
-            detailsError.setVisible(false);
-            list.add(detailsError);
-            entries.asSingleSelect().addValueChangeListener(event -> detailsError.setVisible(false));
-        }
         if (actions != null) list.add(actions);
         if (groups) list.add(membership);
-        list.addAttachListener(event -> search());
+        if (ldap != null) entries.addSortListener(event -> {
+            if (event.isFromClient()) load(null);
+        });
+        list.addAttachListener(event -> {
+            var state = pending;
+            pending = null;
+            if (state == null) search();
+            else restore(state);
+        });
+    }
+
+    private static void sortable(Grid.Column<Entry> column, String key, java.util.function.Function<Entry, String> value) {
+        column.setKey(key).setComparator(Comparator.comparing(value, Comparator.nullsLast(String.CASE_INSENSITIVE_ORDER)));
+    }
+
+    private CatalogPage sortedSearch() {
+        var result = adapter.search(groups, activeSearch, null);
+        if (entries.getSortOrder().isEmpty()) return result;
+        var order = entries.getSortOrder().getFirst();
+        var comparator = order.getSorted().getComparator(order.getDirection());
+        return new CatalogPage(result.entries().stream().sorted(comparator).toList(), null, result.limitReached());
+    }
+
+    void restore(DirectoryReturn state) {
+        search.setValue(state.draft());
+        activeSearch = state.query();
+        state.restoreSort(entries);
+        load(null, state);
     }
 
     static String stateKey(Boolean disabled) {
@@ -146,81 +184,30 @@ public final class CatalogListController {
         return disabled ? "freeipa.disabled" : "freeipa.enabled";
     }
 
-    private void openDetails(Entry entry, LdapDirectoryActions actions) {
-        detailsError.setVisible(false);
-        try {
-            var fields = adapter.details(groups, entry.name());
-            if (fields == null || fields.isEmpty()) {
-                detailsError.setText(text("catalog.missing"));
-                detailsError.setVisible(true);
-                return;
-            }
-            var dialog = new Dialog();
-            dialog.setHeaderTitle(text("common.details") + " — " + entry.name());
-            dialog.setWidth("min(40rem, 95vw)");
-            dialog.add(cardFields(fields));
-            dialog.getFooter().add(new Button(text("common.close"), event -> dialog.close()));
-            if (actions != null) actions.addEditAction(dialog, entry);
-            if (adapter instanceof EntraCatalog cloud && cloud.graph().canEdit(groups)) {
-                var error = new Span();
-                error.getElement().setAttribute("role", "alert");
-                error.addClassName("dialog-save-error");
-                error.setVisible(false);
-                dialog.add(error);
-                dialog.getFooter().add(DirectoryEditor.editButton(text("common.edit"), () -> {
-                    try {
-                        var profile = cloud.graph().editable(groups, UUID.fromString(entry.name()));
-                        var editor = EntraEntryEditor.build(cloud, profile, key -> text(key), this::search);
-                        dialog.close();
-                        editor.open();
-                    } catch (AccessDeniedException ex) {
-                        error.setText(text("entra.edit_unavailable"));
-                        error.setVisible(true);
-                    } catch (RestClientException | OAuth2AuthorizationException ex) {
-                        error.setText(text(adapter.errorKey(ex)));
-                        error.setVisible(true);
-                    }
-                }));
-            }
-            dialog.open();
-        } catch (RestClientException | OAuth2AuthorizationException exception) {
-            detailsError.setText(text(adapter.errorKey(exception)));
-            detailsError.setVisible(true);
-        }
+    public boolean showingCard() {
+        return card != null;
     }
 
-    VerticalLayout cardFields(Map<String, List<String>> attributes) {
-        var fields = new VerticalLayout();
-        for (String attribute : List.of("displayName", "userPrincipalName", "givenName", "surname", "cn", "uid", "sn", "mail", "description", "uidNumber",
-                "gidNumber", "homeDirectory", "dn", "objectClass", "id")) {
-            String label = switch (attribute) {
-                case "id" -> "common.id";
-                case "userPrincipalName" -> "entra.sign_in_name";
-                case "displayName" -> "catalog.display_name";
-                case "givenName" -> "catalog.given_name";
-                case "surname" -> "catalog.surname";
-                case "cn" -> "openldap.common_name";
-                case "uid" -> "openldap.uid";
-                case "sn" -> "catalog.surname";
-                case "mail" -> "catalog.email";
-                case "description" -> "common.description";
-                case "uidNumber" -> "openldap.uid_number";
-                case "gidNumber" -> "openldap.gid_number";
-                case "homeDirectory" -> "openldap.home_directory";
-                case "dn" -> "openldap.dn";
-                default -> "openldap.schema_classes";
-            };
-            for (String value : attributes.getOrDefault(attribute, List.of())) fields.add(field(label, value));
+    public Component content(QueryParameters parameters) {
+        var ids = parameters.getParameters().get("details");
+        if (ids == null) {
+            if (groups && card != null) {
+                loadMembers(null, null);
+                list.add(membership);
+            }
+            if (adapter instanceof LdapCatalog ldap) {
+                pending = DirectoryReturn.find(parameters, ldap.provider(), CatalogCard.route(groups));
+            }
+            card = null;
+            return list;
         }
-        return fields;
-    }
-
-    private TextField field(String key, String value) {
-        var field = new TextField(text(key));
-        field.setWidthFull();
-        field.setValue(value == null || value.isBlank() ? text("catalog.unknown") : value);
-        field.setReadOnly(true);
-        return field;
+        card = new CatalogCard(adapter, actions, groups, ids.size() == 1 ? ids.getFirst() : "",
+                DirectoryReturn.listParameters(parameters), this::text,
+                (id, name) -> {
+                    loadMembers(new Entry(id, name, "", null), null);
+                    return membership;
+                });
+        return card;
     }
 
     public DirectoryList list() {
@@ -228,6 +215,7 @@ public final class CatalogListController {
     }
 
     public MenuBar menu() {
+        if (card != null) return card.menu();
         var menu = new MenuBar();
         menu.addItem(text("common.refresh"), event -> search());
         if (bulk != null) bulk.addTo(menu);
@@ -251,13 +239,33 @@ public final class CatalogListController {
     }
 
     private void load(URI page) {
+        load(page, null);
+    }
+
+    private void load(URI page, DirectoryReturn state) {
         try {
             var result = adapter instanceof LdapCatalog
-                    ? searchSnapshot.page(page, () -> adapter.search(groups, activeSearch, null))
+                    ? searchSnapshot.page(page, this::sortedSearch)
                     : adapter.search(groups, activeSearch, page);
+            if (state != null) {
+                int target = searchSnapshot.pageOf(state.name(), state.position());
+                for (int i = 0; i < target; i++) {
+                    pages.loaded(page, result.next());
+                    page = result.next();
+                    result = searchSnapshot.page(page, this::sortedSearch);
+                }
+            }
             if (bulk != null) bulk.reset();
             entries.deselectAll();
             entries.setItems(result.entries());
+            if (state != null) {
+                var rows = entries.getListDataView().getItems().toList();
+                var selected = rows.stream().filter(row -> row.name().equals(state.name())).findFirst();
+                if (selected.isPresent()) {
+                    entries.select(selected.get());
+                    state.focus(entries, rows.indexOf(selected.get()));
+                } else search.focus();
+            }
             pages.loaded(page, result.next());
             previousPage.setVisible(pages.hasPrevious());
             nextPage.setVisible(pages.next() != null);
@@ -277,6 +285,7 @@ public final class CatalogListController {
     }
 
     private void loadMembers(Entry group, URI page) {
+        memberGroup = group;
         membership.setVisible(group != null);
         if (group == null) {
             memberSnapshot.clear();

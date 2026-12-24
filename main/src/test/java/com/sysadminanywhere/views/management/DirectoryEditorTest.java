@@ -17,6 +17,11 @@ import com.vaadin.flow.component.button.Button;
 import com.vaadin.flow.component.dialog.Dialog;
 import com.vaadin.flow.component.html.Span;
 import com.vaadin.flow.component.textfield.TextField;
+import com.vaadin.flow.component.tabs.TabSheet;
+import com.sysadminanywhere.common.directory.model.UserEntry;
+import com.sysadminanywhere.service.UsersService;
+import com.sysadminanywhere.views.management.users.UpdateUserDialog;
+import java.util.function.Function;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -39,7 +44,7 @@ class DirectoryEditorTest {
         return Stream.concat(Stream.of(component), component.getChildren().flatMap(DirectoryEditorTest::children));
     }
 
-    private static TextField field(Dialog dialog, String label) {
+    private static TextField field(Component dialog, String label) {
         return children(dialog).filter(TextField.class::isInstance).map(TextField.class::cast)
                 .filter(f -> f.getLabel().equals(label)).findFirst().orElseThrow();
     }
@@ -97,8 +102,14 @@ class DirectoryEditorTest {
     void freeIpaWritesOnlyChangedSingleValuedFields() {
         when(client.freeIpaUserDetails("test")).thenReturn(Map.of("mail", List.of("a", "b"), "sn", List.of("Doe")));
         var dialog = edit("freeipa", false);
-        assertTrue(field(dialog, "update_user_dialog.email").isReadOnly());
-        field(dialog, "update_user_dialog.last_name").setValue("Smith");
+        var tabs = children(dialog).filter(TabSheet.class::isInstance).map(TabSheet.class::cast).findFirst().orElseThrow();
+        assertEquals("update_user_dialog.tab_name", tabs.getSelectedTab().getLabel());
+        assertTrue(field(tabs.getComponent(tabs.getSelectedTab()), "update_user_dialog.display_name").isRequired());
+        tabs.setSelectedIndex(1);
+        assertEquals("update_user_dialog.tab_main", tabs.getSelectedTab().getLabel());
+        assertTrue(field(tabs.getComponent(tabs.getSelectedTab()), "update_user_dialog.email").isReadOnly());
+        tabs.setSelectedIndex(0);
+        field(tabs.getComponent(tabs.getSelectedTab()), "update_user_dialog.last_name").setValue("Smith");
         button(dialog, "common.save").click();
         verify(client).updateUser("attributes", "test", Map.of("sn", "Smith"));
         verify(refresh).run();
@@ -149,6 +160,17 @@ class DirectoryEditorTest {
     }
 
     @Test
+    void cancellingOrSavingAnUnchangedGroupDoesNotReloadOrWrite() {
+        when(client.openLdapCard("test", true)).thenReturn(Map.of("description", List.of("initial")));
+        var dialog = edit("openldap", true);
+        field(dialog, "update_group_dialog.description").setValue("discard");
+        button(dialog, "common.cancel").click();
+        button(edit("openldap", true), "common.save").click();
+        verifyNoInteractions(refresh);
+        verify(client, never()).updateOpenLdapGroupDescription(any(), any());
+    }
+
+    @Test
     void openLdapGroupWritesDescriptionOnly() {
         when(client.openLdapCard("test", true)).thenReturn(Map.of("description", List.of("initial")));
         var dialog = edit("openldap", true);
@@ -156,5 +178,46 @@ class DirectoryEditorTest {
         button(dialog, "common.save").click();
         verify(client).updateOpenLdapGroupDescription("test", new OpenLdapDescriptionDto("new"));
         verify(refresh).run();
+    }
+
+    @Test
+    void localizedEditorsMatchActiveDirectoryForUsersAndGroups() {
+        var locale = mock(LocaleService.class);
+        var messages = new I18nConfiguration(locale).messageSource();
+        var group = new GroupEntry();
+        group.setCn("test");
+        var user = new UserEntry();
+        user.setCn("test");
+        when(client.freeIpaUserDetails("test")).thenReturn(Map.of("sn", List.of("Last")));
+        when(client.freeIpaGroupDetails("test")).thenReturn(Map.of("description", List.of("old")));
+        when(client.openLdapCard("test", true)).thenReturn(Map.of("description", List.of("old")));
+        when(client.openLdapUserDetails("test")).thenReturn(new OpenLdapUserDto.Details("test",
+                new OpenLdapUserDto.Profile("uid", "inetOrgPerson"), new OpenLdapUserDto.Attributes("test", "Last", null)));
+
+        for (var lang : List.of(Locale.ENGLISH, Locale.forLanguageTag("ru"))) {
+            when(locale.getCurrentLocale()).thenReturn(lang);
+            Function<String, String> text = key -> messages.getMessage(key, null, lang);
+            for (boolean isGroup : List.of(false, true)) {
+                Dialog ad = isGroup
+                        ? new UpdateGroupDialog(mock(GroupsService.class), group, messages, locale, refresh)
+                        : new UpdateUserDialog(mock(UsersService.class), user, messages, locale, refresh);
+                var entry = new EntraGraphService.EditableEntry(isGroup, java.util.UUID.randomUUID(),
+                        isGroup ? Map.of("displayName", "test", "description", "old")
+                                : Map.of("displayName", "test", "givenName", "", "surname", ""));
+                for (Dialog dialog : List.of(ad,
+                        new LdapEntryEditor(new LdapCatalog(client, "freeipa"), text, refresh).build(isGroup, "test"),
+                        new LdapEntryEditor(new LdapCatalog(client, "openldap"), text, refresh).build(isGroup, "test"),
+                        EntraEntryEditor.build(new EntraCatalog(mock(EntraGraphService.class)), entry, text, refresh))) {
+                    assertEquals(ad.getHeaderTitle(), dialog.getHeaderTitle());
+                    assertEquals(ad.getWidth(), dialog.getWidth());
+                    var actions = dialog.getFooter().getElement().getChildren()
+                            .flatMap(element -> element.getComponent().stream())
+                            .filter(Button.class::isInstance).map(Button.class::cast).toList();
+                    assertEquals(List.of(text.apply("common.cancel"), text.apply("common.save")),
+                            actions.stream().map(Button::getText).toList());
+                    assertTrue(actions.get(1).getThemeNames().contains("primary"));
+                }
+            }
+        }
     }
 }
