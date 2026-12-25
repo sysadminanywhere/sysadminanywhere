@@ -17,8 +17,14 @@ services:
       POSTGRES_DB: sysadminanywhere
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: password
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 5s
+      retries: 12
     volumes:
       - ./db/init-multiple-dbs.sh:/docker-entrypoint-initdb.d/init-multiple-dbs.sh
+      - postgres_data:/var/lib/postgresql/data
     ports:
       - "5432:5432"
 
@@ -83,7 +89,7 @@ services:
       DIRECTORY_SERVICE: http://directory:8080
       DIRECTORY_AUTH_MAX_ATTEMPTS: ${DIRECTORY_AUTH_MAX_ATTEMPTS:-5}
       DIRECTORY_AUTH_RETRY_DELAY_MS: ${DIRECTORY_AUTH_RETRY_DELAY_MS:-3000}
-      SCAN_CRON: ${INVENTORY_SCAN_CRON}
+      SCAN_CRON: ${INVENTORY_SCAN_CRON:-0 0 0 * * *}
       LDAP_USERNAME: ${INVENTORY_USERNAME:-}
       LDAP_PASSWORD: ${INVENTORY_PASSWORD:-}
       JWT_SECRET: ${JWT_SECRET:-MySuperSecretKeyForJWTValidation123456}
@@ -108,7 +114,7 @@ services:
       DB_USER: ${DB_USER:-postgres}
       DB_PASSWORD: ${DB_PASSWORD:-password}
       DIRECTORY_SERVICE: http://directory:8080
-      SCAN_CRON: ${WEF_SCAN_CRON}
+      SCAN_CRON: ${WEF_SCAN_CRON:-0 0 0 * * *}
       WEF_SERVER: ${WEF_SERVER:-}
       WEF_PORT: ${WEF_PORT:-}
       WEF_USERNAME: ${WEF_USERNAME:-}
