@@ -204,8 +204,7 @@ public class GroupsView extends Div implements MenuControl, HasDynamicTitle, Bef
 
     private Component createGrid() {
         grid = new Grid<>(GroupEntry.class, false);
-        grid.setSelectionMode(com.sysadminanywhere.security.UiAuthorization.isAdmin()
-                ? Grid.SelectionMode.MULTI : Grid.SelectionMode.NONE);
+        DirectoryList.configureSelection(grid);
         DirectoryList.configureGrid(grid, true, getMessage("common.cn"), GroupEntry::getCn, group -> false);
         grid.addColumn("description").setHeader(getMessage("common.description")).setAutoWidth(true);
 

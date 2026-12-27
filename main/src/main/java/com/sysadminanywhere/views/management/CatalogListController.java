@@ -2,6 +2,7 @@ package com.sysadminanywhere.views.management;
 
 import com.sysadminanywhere.common.directory.dto.DirectorySearchResult.Entry;
 import com.sysadminanywhere.security.AuthenticatedUser;
+import com.sysadminanywhere.domain.MenuHelper;
 import com.sysadminanywhere.security.UiAuthorization;
 import com.sysadminanywhere.service.DirectoryBrowseService.CatalogAdapter;
 import com.sysadminanywhere.service.DirectoryBrowseService.LdapCatalog;
@@ -62,6 +63,7 @@ public final class CatalogListController {
         this.locale = locale;
         var ldap = adapter instanceof LdapCatalog catalog ? catalog : null;
         boolean entra = ldap == null;
+        boolean selectable = entra || UiAuthorization.isAdmin();
 
         var filters = new DirectoryList.Filters(text(entra ? "entra.search_hint" : groups ? "common.cn" : "catalog.login"),
                 text("common.reset"), text("common.search"), this::search);
@@ -95,7 +97,8 @@ public final class CatalogListController {
         }
         entries.setMinHeight("14rem");
         entries.getElement().getStyle().set("flex", "1 0 14rem");
-        entries.setSelectionMode(Grid.SelectionMode.SINGLE);
+        if (entra) entries.setSelectionMode(Grid.SelectionMode.SINGLE);
+        else DirectoryList.configureSelection(entries);
         status.getElement().setAttribute("role", "status");
         list = new DirectoryList(text("common.filters"), filters, status, entries);
 
@@ -117,46 +120,55 @@ public final class CatalogListController {
             membership.setVisible(false);
             nextMembers.setVisible(false);
             membership.add(memberTitle, memberStatus, members, previousMembers, nextMembers);
-            entries.asSingleSelect().addValueChangeListener(event -> loadMembers(event.getValue(), null));
+            if (selectable) {
+                entries.addSelectionListener(event -> refreshMembers(DirectoryList.singleSelection(entries)));
+            }
         }
         actions = ldap == null ? null : new LdapDirectoryActions(ldap, groups, entries, members, membership, this::search, () -> {
                 search.clear();
                 search();
             }, () -> memberGroup, entry -> {
                 if (card != null) card.reload();
-                else loadMembers(entry, null);
+                else refreshMembers(entry);
             }, user, messages, locale);
-        var details = new Button(text("common.details"), event -> {
-            Entry entry = entries.asSingleSelect().getValue();
-            if (entry == null) return;
-            entries.getUI().ifPresent(ui -> {
-                String route = CatalogCard.route(groups);
-                var parameters = QueryParameters.simple(Map.of("details", entry.name()));
-                if (ldap != null) {
-                    var state = DirectoryReturn.capture(entries, ldap.provider(), route, activeSearch,
-                            search.getValue(), null, null, pages.index(), entry.name());
-                    parameters = DirectoryReturn.cardParameters(state.remember(ui), entry.name());
-                }
-                ui.navigate(route, parameters);
+        if (selectable) {
+            var details = new Button(text("common.details"), event -> openCard(DirectoryList.singleSelection(entries)));
+            details.setEnabled(false);
+            entries.addSelectionListener(event -> details.setEnabled(DirectoryList.singleSelection(entries) != null));
+            filters.addAction(details);
+        }
+        if (entra) {
+            entries.addItemDoubleClickListener(event -> {
+                entries.select(event.getItem());
+                openCard(event.getItem());
             });
-        });
-        details.setEnabled(false);
-        entries.asSingleSelect().addValueChangeListener(event -> details.setEnabled(event.getValue() != null));
-        filters.addAction(details);
-        entries.addItemDoubleClickListener(event -> {
-            entries.select(event.getItem());
-            details.click();
-        });
+        } else {
+            entries.addItemClickListener(event -> openCard(event.getItem()));
+        }
         if (actions != null) list.add(actions);
         if (groups) list.add(membership);
         if (ldap != null) entries.addSortListener(event -> {
-            if (event.isFromClient()) load(null);
+            if (event.isFromClient()) refreshSearch();
         });
         list.addAttachListener(event -> {
             var state = pending;
             pending = null;
             if (state == null) search();
             else restore(state);
+        });
+    }
+
+    private void openCard(Entry entry) {
+        if (entry == null) return;
+        entries.getUI().ifPresent(ui -> {
+            String route = CatalogCard.route(groups);
+            var parameters = QueryParameters.simple(Map.of("details", entry.name()));
+            if (adapter instanceof LdapCatalog ldap) {
+                var state = DirectoryReturn.capture(entries, ldap.provider(), route, activeSearch,
+                        search.getValue(), null, null, pages.index(), entry.name());
+                parameters = DirectoryReturn.cardParameters(state.remember(ui), entry.name());
+            }
+            ui.navigate(route, parameters);
         });
     }
 
@@ -169,13 +181,14 @@ public final class CatalogListController {
         if (entries.getSortOrder().isEmpty()) return result;
         var order = entries.getSortOrder().getFirst();
         var comparator = order.getSorted().getComparator(order.getDirection());
-        return new CatalogPage(result.entries().stream().sorted(comparator).toList(), null, result.limitReached());
+        return new CatalogPage(result.entries().stream().sorted(comparator).toList(), null, result.limitReached(), result.omittedIdentifiers());
     }
 
     void restore(DirectoryReturn state) {
         search.setValue(state.draft());
         activeSearch = state.query();
         state.restoreSort(entries);
+        searchSnapshot.clear();
         load(null, state);
     }
 
@@ -192,7 +205,7 @@ public final class CatalogListController {
         var ids = parameters.getParameters().get("details");
         if (ids == null) {
             if (groups && card != null) {
-                loadMembers(null, null);
+                refreshMembers(null);
                 list.add(membership);
             }
             if (adapter instanceof LdapCatalog ldap) {
@@ -204,7 +217,7 @@ public final class CatalogListController {
         card = new CatalogCard(adapter, actions, groups, ids.size() == 1 ? ids.getFirst() : "",
                 DirectoryReturn.listParameters(parameters), this::text,
                 (id, name) -> {
-                    loadMembers(new Entry(id, name, "", null), null);
+                    refreshMembers(new Entry(id, name, "", null));
                     return membership;
                 });
         return card;
@@ -217,7 +230,14 @@ public final class CatalogListController {
     public MenuBar menu() {
         if (card != null) return card.menu();
         var menu = new MenuBar();
-        menu.addItem(text("common.refresh"), event -> search());
+        if (actions == null) {
+            menu.addItem(text("common.refresh"), event -> search());
+        } else {
+            MenuHelper.createIconItem(menu, "/icons/refresh.svg", text("common.refresh"), event -> search());
+            if (UiAuthorization.isAdmin()) {
+                MenuHelper.createIconItem(menu, "/icons/plus.svg", text("common.new"), event -> actions.create());
+            }
+        }
         if (bulk != null) bulk.addTo(menu);
         return menu;
     }
@@ -235,6 +255,11 @@ public final class CatalogListController {
 
     private void search() {
         activeSearch = search.getValue();
+        refreshSearch();
+    }
+
+    private void refreshSearch() {
+        searchSnapshot.clear();
         load(null);
     }
 
@@ -255,25 +280,25 @@ public final class CatalogListController {
                     result = searchSnapshot.page(page, this::sortedSearch);
                 }
             }
-            if (bulk != null) bulk.reset();
             entries.deselectAll();
             entries.setItems(result.entries());
             if (state != null) {
                 var rows = entries.getListDataView().getItems().toList();
                 var selected = rows.stream().filter(row -> row.name().equals(state.name())).findFirst();
                 if (selected.isPresent()) {
-                    entries.select(selected.get());
                     state.focus(entries, rows.indexOf(selected.get()));
                 } else search.focus();
             }
             pages.loaded(page, result.next());
             previousPage.setVisible(pages.hasPrevious());
             nextPage.setVisible(pages.next() != null);
-            status.setText(result.limitReached() ? text("catalog.limit")
-                    : result.entries().isEmpty() ? text("catalog.no_results") : "");
+            String warning = result.limitReached() ? text("catalog.limit") : "";
+            if (result.omittedIdentifiers()) {
+                warning = (warning + " " + text("catalog.omitted_identifiers")).strip();
+            }
+            status.setText(warning.isEmpty() && result.entries().isEmpty() ? text("catalog.no_results") : warning);
         } catch (RestClientException | OAuth2AuthorizationException exception) {
             if (page == null) {
-                if (bulk != null) bulk.reset();
                 entries.deselectAll();
                 entries.setItems();
                 pages.loaded(null, null);
@@ -284,11 +309,15 @@ public final class CatalogListController {
         }
     }
 
+    private void refreshMembers(Entry group) {
+        memberSnapshot.clear();
+        loadMembers(group, null);
+    }
+
     private void loadMembers(Entry group, URI page) {
         memberGroup = group;
         membership.setVisible(group != null);
         if (group == null) {
-            memberSnapshot.clear();
             members.deselectAll();
             members.setItems();
             memberPages.loaded(null, null);

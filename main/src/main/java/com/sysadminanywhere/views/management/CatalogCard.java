@@ -78,29 +78,42 @@ final class CatalogCard extends VerticalLayout {
         menu.removeAll();
         menu.addItem(text(groups ? "groups_view.title" : "users_view.title"),
                 event -> getUI().ifPresent(ui -> ui.navigate(route(groups), back)));
+        boolean loaded = loadDetails();
+        if (loaded && actions != null && UiAuthorization.isAdmin()) addEditItem();
         MenuHelper.createIconItem(menu, "/icons/refresh.svg", text("common.refresh"), event -> reload());
+        if (!loaded) return;
+        if (adapter instanceof EntraCatalog cloud && cloud.graph().canEdit(groups)) addEditItem();
+        if (!groups && adapter instanceof LdapCatalog ldap && "openldap".equals(ldap.provider())) {
+            menu.addItem(text("openldap.password_policy"), event -> actions.openOpenLdapPasswordPolicy(id));
+        }
+    }
+
+    private void addEditItem() {
+        MenuHelper.createIconItem(menu, "/icons/pencil.svg", text("common.edit"), event -> edit());
+    }
+
+    private boolean loadDetails() {
         error.setVisible(false);
         add(error);
         if (id.isBlank()) {
             fail("catalog.missing");
-            return;
+            return false;
         }
         try {
             var data = adapter.details(groups, id);
             if (data == null || data.isEmpty()) {
                 fail("catalog.missing");
-                return;
+                return false;
             }
             String name = data.getOrDefault("displayName", data.getOrDefault("cn", List.of()))
                     .stream().filter(value -> !value.isBlank()).findFirst().orElse(id);
             add(header(name, data), cardFields(data));
             if (groups) add(membership.apply(id, name));
             if (actions != null) actions.addManagerControls(this, id, data, this::reload);
-            if (adapter instanceof EntraCatalog cloud ? cloud.graph().canEdit(groups) : UiAuthorization.isAdmin()) {
-                MenuHelper.createIconItem(menu, "/icons/pencil.svg", text("common.edit"), event -> edit());
-            }
+            return true;
         } catch (RestClientException | OAuth2AuthorizationException ex) {
             fail(adapter.errorKey(ex));
+            return false;
         }
     }
 

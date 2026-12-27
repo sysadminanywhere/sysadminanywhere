@@ -696,6 +696,24 @@ public class FreeIpaAdminService {
         changeMember(actor, groupName(group), name, type, add, true);
     }
 
+    static boolean membershipCompleted(JsonNode result, String relation, String type, String member) throws IOException {
+        var count = result.path("completed");
+        if (!count.isIntegralNumber() || !count.canConvertToInt() || count.intValue() < 0 || count.intValue() > 1) {
+            throw new IOException("Invalid FreeIPA membership response");
+        }
+        if (count.intValue() == 1) return true;
+
+        // FreeIPA can report an ACL denial inside a successful JSON-RPC response.
+        // Check it before treating an absent or hidden member as a successful removal.
+        for (var failure : result.path("failed").path(relation).path(type)) {
+            if (failure.isArray() && member.equalsIgnoreCase(failure.path(0).asText())
+                    && failure.path(1).asText().startsWith("Insufficient access:")) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "FreeIPA denied the membership change");
+            }
+        }
+        return false;
+    }
+
     private void changeMember(Authentication actor, String group, String member, String type, boolean add) {
         changeMember(actor, group, member, type, add, false);
     }
@@ -706,10 +724,7 @@ public class FreeIpaAdminService {
         String attribute = (manager ? "membermanager_" : "member_") + type;
         execute(actor, cookie -> {
             JsonNode result = rpc(cookie, method, List.of(group), Map.of(type, List.of(member)));
-            if (!result.path("completed").isIntegralNumber()) {
-                throw new IOException("Invalid FreeIPA membership response");
-            }
-            if (result.path("completed").asInt() == 1) return;
+            if (membershipCompleted(result, manager ? "membermanager" : "member", type, member)) return;
 
             // A repeated request can report zero updates even though the desired state already holds.
             JsonNode current = rpc(cookie, "group_show", List.of(group), Map.of()).path("result");

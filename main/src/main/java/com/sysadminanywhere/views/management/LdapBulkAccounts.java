@@ -3,7 +3,6 @@ package com.sysadminanywhere.views.management;
 import com.sysadminanywhere.client.directory.LdapCatalogClient;
 import com.sysadminanywhere.common.directory.dto.DirectorySearchResult.Entry;
 import com.vaadin.flow.component.button.Button;
-import com.vaadin.flow.component.checkbox.Checkbox;
 import com.vaadin.flow.component.confirmdialog.ConfirmDialog;
 import com.vaadin.flow.component.dialog.Dialog;
 import com.vaadin.flow.component.grid.Grid;
@@ -26,7 +25,7 @@ final class LdapBulkAccounts {
         String text(String key, Object... args);
     }
 
-    private final Set<String> selected = new LinkedHashSet<>();
+    private final Grid<Entry> grid;
     private final LdapCatalogClient client;
     private final String provider;
     private final Labels labels;
@@ -37,20 +36,11 @@ final class LdapBulkAccounts {
         this.provider = provider;
         this.labels = labels;
         this.refresh = refresh;
-        grid.addComponentColumn(entry -> {
-            var checkbox = new Checkbox();
-            checkbox.setAriaLabel(labels.text("catalog.select", entry.name()));
-            checkbox.setValue(selected.contains(entry.name()));
-            checkbox.addValueChangeListener(event -> {
-                if (event.getValue()) selected.add(entry.name());
-                else selected.remove(entry.name());
-            });
-            return checkbox;
-        }).setAutoWidth(true).setFlexGrow(0);
+        this.grid = grid;
     }
 
-    void reset() {
-        selected.clear();
+    private List<String> selectedNames() {
+        return grid.getSelectedItems().stream().map(Entry::name).distinct().toList();
     }
 
     void addTo(MenuBar menu) {
@@ -64,7 +54,7 @@ final class LdapBulkAccounts {
     }
 
     private boolean hasSelection() {
-        if (!selected.isEmpty()) return true;
+        if (!grid.getSelectedItems().isEmpty()) return true;
         Notification.show(labels.text("users_view.bulk_no_selection"));
         return false;
     }
@@ -72,12 +62,12 @@ final class LdapBulkAccounts {
     private void changeState(boolean disabled) {
         if (!hasSelection()) return;
         String action = labels.text(disabled ? "users_view.bulk_disable" : "users_view.bulk_enable");
-        confirm(action, List.copyOf(selected), name -> client.setDisabled(name, disabled));
+        confirm(action, selectedNames(), name -> client.setDisabled(name, disabled));
     }
 
     private void membership(boolean add) {
         if (!hasSelection()) return;
-        var names = List.copyOf(selected);
+        var names = selectedNames();
         var dialog = new Dialog();
         String action = labels.text(add ? "bulk.add_to_group" : "bulk.remove_from_group");
         dialog.setHeaderTitle(action);

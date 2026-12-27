@@ -89,7 +89,7 @@ public class LdapCatalogService {
         String term = searchTerm(query);
         String objectClass = openLdap.enabled() ? openLdap.userObjectClass() : "posixAccount";
         String login = openLdap.enabled() ? openLdap.loginAttribute() : "uid";
-        String filter = "(&(objectClass=" + objectClass + ")(|(" + login + "=" + term + ")(cn=" + term
+        String filter = "(&(objectClass=" + objectClass + ")(|(uid=" + term + ")(cn=" + term
                 + ")(mail=" + term + ")))";
         return search(openLdap.enabled() ? openLdap.usersDn() : freeIpa.usersDn(), filter, login, "cn", "mail",
                 freeIpa.enabled(), limit);
@@ -115,7 +115,13 @@ public class LdapCatalogService {
             if (entry == null || memberAttribute == null) {
                 throw new ResponseStatusException(HttpStatus.NOT_FOUND, "LDAP group not found");
             }
-            return attributeValues(entry.get(memberAttribute));
+            var members = entry.get(memberAttribute);
+            // Both DN-based OpenLDAP schemas require at least one member. ACLs can hide it.
+            if (openLdap.enabled() && !"memberUid".equals(memberAttribute)
+                    && (members == null || members.size() == 0)) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "LDAP group membership is not visible");
+            }
+            return attributeValues(members);
         });
     }
 
@@ -812,15 +818,24 @@ public class LdapCatalogService {
             paging.setCritical(false);
             if (limit > SEARCH_LIMIT) request.addControl(paging);
             boolean partial;
+            boolean omittedIdentifiers = false;
+            int received = 0;
             int reads = 0;
             do {
-                int before = entries.size();
+                int before = received;
                 try (var cursor = connection.search(request)) {
                     while (cursor.next()) {
                         if (cursor.get() instanceof SearchResultEntry result) {
                             Entry entry = result.getEntry();
+                            if (++received > limit) continue;
+                            var identifier = entry.get(name);
+                            // The card and all writes require an unambiguous, readable key.
+                            if (identifier == null || identifier.size() != 1 || identifier.getString().isBlank()) {
+                                omittedIdentifiers = true;
+                                continue;
+                            }
                             Boolean disabled = account ? accountDisabled(text(entry, "nsAccountLock")) : null;
-                            entries.add(new DirectorySearchResult.Entry(text(entry, name), text(entry, displayName),
+                            entries.add(new DirectorySearchResult.Entry(identifier.getString(), text(entry, displayName),
                                     text(entry, detail), disabled));
                         }
                     }
@@ -832,9 +847,9 @@ public class LdapCatalogService {
                     var response = (PagedResults) done.getControl(PagedResults.OID);
                     byte[] cookie = response == null ? null : response.getCookie();
                     boolean more = cookie != null && cookie.length > 0;
-                    partial = code == ResultCodeEnum.SIZE_LIMIT_EXCEEDED || entries.size() > limit;
+                    partial = code == ResultCodeEnum.SIZE_LIMIT_EXCEEDED || received > limit;
                     if (partial || !more) break;
-                    if (entries.size() >= limit || entries.size() == before || ++reads >= 20) {
+                    if (received >= limit || received == before || ++reads >= 20) {
                         partial = true;
                         break;
                     }
@@ -842,7 +857,7 @@ public class LdapCatalogService {
                 }
             } while (true);
             entries.sort(Comparator.comparing(DirectorySearchResult.Entry::name, String.CASE_INSENSITIVE_ORDER));
-            return new DirectorySearchResult(entries.stream().limit(limit).toList(), partial);
+            return new DirectorySearchResult(List.copyOf(entries), partial, omittedIdentifiers);
         });
     }
 

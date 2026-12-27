@@ -239,8 +239,7 @@ public class UsersView extends Div implements MenuControl, HasDynamicTitle, Befo
 
     private Component createGrid() {
         grid = new Grid<>(UserEntry.class, false);
-        grid.setSelectionMode(com.sysadminanywhere.security.UiAuthorization.isAdmin()
-                ? Grid.SelectionMode.MULTI : Grid.SelectionMode.NONE);
+        DirectoryList.configureSelection(grid);
         DirectoryList.configureGrid(grid, false, getMessage("common.cn"), UserEntry::getCn, UserEntry::isDisabled);
         grid.addColumn("description").setHeader(getMessage("common.description")).setAutoWidth(true);
 

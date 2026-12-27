@@ -21,6 +21,33 @@ import static org.mockito.Mockito.verifyNoInteractions;
 
 class FreeIpaAdminServiceTest {
     @Test
+    void embeddedMembershipDenialAppliesOnlyToTheRequestedMember() throws Exception {
+        var result = new ObjectMapper().readTree("""
+                {"completed":0,"failed":{"member":{"user":[
+                  ["alice","Insufficient access: Insufficient 'write' privilege to the 'member' attribute"],
+                  ["bob","This entry is already a member"]
+                ]}}}
+                """);
+        var denied = assertThrows(ResponseStatusException.class,
+                () -> FreeIpaAdminService.membershipCompleted(result, "member", "user", "Alice"));
+        assertEquals(HttpStatus.FORBIDDEN, denied.getStatusCode());
+        assertEquals(false, FreeIpaAdminService.membershipCompleted(result, "member", "user", "bob"));
+        assertEquals(false, FreeIpaAdminService.membershipCompleted(result, "member", "group", "alice"));
+        assertEquals(false, FreeIpaAdminService.membershipCompleted(result, "membermanager", "user", "alice"));
+    }
+
+    @Test
+    void singleMemberChangeRequiresAValidCount() throws Exception {
+        var json = new ObjectMapper();
+        assertEquals(true, FreeIpaAdminService.membershipCompleted(json.readTree("{\"completed\":1}"),
+                "member", "user", "alice"));
+        for (String invalid : List.of("{}", "{\"completed\":2}", "{\"completed\":-1}")) {
+            assertThrows(java.io.IOException.class, () -> FreeIpaAdminService.membershipCompleted(
+                    json.readTree(invalid), "member", "user", "alice"));
+        }
+    }
+
+    @Test
     void validatesPosixSettingsAndAcceptsDescriptionOnlyPayload() throws Exception {
         var mapper = new ObjectMapper();
         var legacy = mapper.readValue("""

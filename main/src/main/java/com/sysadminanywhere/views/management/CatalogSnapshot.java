@@ -23,13 +23,11 @@ final class CatalogSnapshot {
     }
 
     CatalogPage page(URI request, Supplier<CatalogPage> load) {
-        if (request == null) {
-            clear();
-            snapshot = load.get();
-        }
+        // A null cursor also means Previous from page two. Only an explicit refresh invalidates the snapshot.
+        if (snapshot == null) snapshot = load.get();
         int start = request == null ? 0 : Integer.parseInt(request.getSchemeSpecificPart());
         int end = Math.min(start + PAGE_SIZE, snapshot.entries().size());
         URI next = end < snapshot.entries().size() ? URI.create("offset:" + end) : null;
-        return new CatalogPage(snapshot.entries().subList(start, end), next, snapshot.limitReached());
+        return new CatalogPage(snapshot.entries().subList(start, end), next, snapshot.limitReached(), snapshot.omittedIdentifiers());
     }
 }

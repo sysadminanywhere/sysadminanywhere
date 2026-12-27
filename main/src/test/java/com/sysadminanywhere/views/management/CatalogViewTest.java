@@ -10,6 +10,9 @@ import com.sysadminanywhere.service.DirectoryBrowseService;
 import com.sysadminanywhere.service.EntraGraphService;
 import com.sysadminanywhere.service.LocaleService;
 import com.vaadin.flow.component.Component;
+import com.vaadin.flow.component.ComponentUtil;
+import com.vaadin.flow.component.grid.ItemClickEvent;
+import com.vaadin.flow.component.grid.ItemDoubleClickEvent;
 import com.vaadin.flow.component.avatar.Avatar;
 import com.vaadin.flow.component.html.H5;
 import com.vaadin.flow.router.QueryParameters;
@@ -79,15 +82,24 @@ class CatalogViewTest {
                         "test", null, AuthorityUtils.createAuthorityList(admin ? "ROLE_ADMIN" : "ROLE_READER")));
                 for (boolean groups : List.of(false, true)) {
                     var view = new CatalogListController(groups, adapter, mock(AuthenticatedUser.class), messages, locale);
-                    assertEquals(admin && !groups && provider != DirectoryProvider.ENTRA_ID ? 2 : 1,
+                    assertEquals(admin && provider != DirectoryProvider.ENTRA_ID ? (groups ? 2 : 3) : 1,
                             view.menu().getItems().size());
+                    if (admin && provider != DirectoryProvider.ENTRA_ID) {
+                        assertEquals(messages.getMessage("common.new", null, language),
+                                view.menu().getItems().get(1).getElement().getAttribute("aria-label"));
+                    }
                     String title = messages.getMessage("common.details", null, language);
-                    var button = children(view.list()).filter(Button.class::isInstance).map(Button.class::cast)
-                            .filter(b -> title.equals(b.getText())).findFirst().orElseThrow();
-                    assertFalse(button.isEnabled());
+                    var details = children(view.list()).filter(Button.class::isInstance).map(Button.class::cast)
+                            .filter(b -> title.equals(b.getText())).findFirst();
+                    assertEquals(admin || provider == DirectoryProvider.ENTRA_ID, details.isPresent());
+                    details.ifPresent(button -> assertFalse(button.isEnabled()));
                     var grid = children(view.list()).filter(Grid.class::isInstance).map(Grid.class::cast)
                             .findFirst().orElseThrow();
-                    assertNotNull(grid.asSingleSelect());
+                    boolean entra = provider == DirectoryProvider.ENTRA_ID;
+                    assertTrue(ComponentUtil.hasEventListener(grid, entra ? ItemDoubleClickEvent.class : ItemClickEvent.class));
+                    if (entra) assertNotNull(grid.asSingleSelect());
+                    else if (admin) assertNotNull(grid.asMultiSelect());
+                    else assertTrue(grid.getSelectedItems().isEmpty());
                 }
             }
         }
@@ -139,6 +151,8 @@ class CatalogViewTest {
     @ParameterizedTest
     @EnumSource(value = DirectoryProvider.class, names = {"OPENLDAP", "FREEIPA"})
     void deniedGroupDoesNotShowMembersFromPreviousGroup(DirectoryProvider provider) {
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(
+                "test", null, AuthorityUtils.createAuthorityList("ROLE_ADMIN")));
         String key = provider.name().toLowerCase(Locale.ROOT);
         var client = mock(LdapCatalogClient.class);
         var visible = new Entry("visible", "First", "", null);
@@ -155,6 +169,9 @@ class CatalogViewTest {
         groups.select(visible);
         assertEquals("alice", grid(view, 1).getListDataView().getItem(0).name());
         groups.select(restricted);
+        assertFalse(button(view, "Details").isEnabled());
+        assertEquals(0, grid(view, 1).getListDataView().getItemCount());
+        groups.deselect(visible);
         assertEquals(0, grid(view, 1).getListDataView().getItemCount());
         assertTrue(children(view).filter(Span.class::isInstance).map(Span.class::cast)
                 .anyMatch(span -> span.getText().startsWith("Access denied")));
@@ -165,6 +182,8 @@ class CatalogViewTest {
     @Test
     void ldapPagingKeepsOneSearchSnapshotAndRefreshesOnNewQuery() {
         var client = mock(LdapCatalogClient.class);
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(
+                "test", null, AuthorityUtils.createAuthorityList("ROLE_ADMIN")));
         var rows = java.util.stream.IntStream.range(0, 201)
                 .mapToObj(i -> new Entry("login" + i, "Alex", "", null)).toList();
         when(client.users("openldap", "", 1000)).thenReturn(new DirectorySearchResult(rows, false),
@@ -174,6 +193,10 @@ class CatalogViewTest {
         button(view, "Search").click();
         assertEquals(100, users.getListDataView().getItemCount());
         users.select(rows.getFirst());
+        assertTrue(button(view, "Details").isEnabled());
+        users.select(rows.get(1));
+        assertEquals(2, users.getSelectedItems().size());
+        assertFalse(button(view, "Details").isEnabled());
         button(view, "Next page").click();
         assertTrue(users.getSelectedItems().isEmpty());
         assertEquals("login100", users.getListDataView().getItem(0).name());
@@ -182,6 +205,9 @@ class CatalogViewTest {
         assertFalse(button(view, "Next page").isVisible());
         button(view, "Previous page").click();
         assertEquals("login100", users.getListDataView().getItem(0).name());
+        button(view, "Previous page").click();
+        assertEquals("login0", users.getListDataView().getItem(0).name());
+        assertFalse(button(view, "Previous page").isVisible());
         verify(client).users("openldap", "", 1000);
         button(view, "Search").click();
         assertEquals(0, users.getListDataView().getItemCount());
@@ -189,11 +215,37 @@ class CatalogViewTest {
         assertFalse(button(view, "Next page").isVisible());
     }
 
+    @ParameterizedTest
+    @EnumSource(value = DirectoryProvider.class, names = {"OPENLDAP", "FREEIPA"})
+    void returningToFirstMemberPageKeepsSnapshotUntilRefresh(DirectoryProvider provider) {
+        var client = mock(LdapCatalogClient.class);
+        String key = provider.name().toLowerCase(Locale.ROOT);
+        var profile = Map.of("cn", List.of("team"));
+        if (provider == DirectoryProvider.OPENLDAP) when(client.openLdapCard("team", true)).thenReturn(profile);
+        else when(client.freeIpaGroupDetails("team")).thenReturn(profile);
+        var original = java.util.stream.IntStream.range(0, 1001).mapToObj(i -> "user" + i).toList();
+        when(client.members(key, "team")).thenReturn(original, List.of("replacement"));
+        var locale = mock(LocaleService.class);
+        when(locale.getCurrentLocale()).thenReturn(Locale.ENGLISH);
+        var controller = new CatalogListController(true, new DirectoryBrowseService.LdapCatalog(client, key),
+                mock(AuthenticatedUser.class), new I18nConfiguration(locale).messageSource(), locale);
+        var card = (CatalogCard) controller.content(QueryParameters.simple(Map.of("details", "team")));
+        var members = grid(card, 0).getListDataView();
+        for (int i = 0; i < 10; i++) button(card, "Next page").click();
+        assertEquals(1, members.getItemCount());
+        assertEquals("user1000", members.getItem(0).name());
+        for (int i = 0; i < 10; i++) button(card, "Previous page").click();
+        assertEquals("user0", members.getItem(0).name());
+        verify(client).members(key, "team");
+        card.reload();
+        assertEquals("replacement", members.getItem(0).name());
+    }
+
     @Test
     void openLdapCardUsesFreshReadAndDoesNotMaskPartialSearchAfterDenial() {
         var client = mock(LdapCatalogClient.class);
         var row = new Entry("sam", "Sam", "old@example.test", null);
-        when(client.users("openldap", "", 1000)).thenReturn(new DirectorySearchResult(List.of(row), true));
+        when(client.users("openldap", "", 1000)).thenReturn(new DirectorySearchResult(List.of(row), true, true));
         when(client.openLdapCard("sam", false)).thenThrow(HttpClientErrorException.create(
                 HttpStatus.FORBIDDEN, "", HttpHeaders.EMPTY, null, null));
         var locale = mock(LocaleService.class);
@@ -202,14 +254,13 @@ class CatalogViewTest {
                 mock(AuthenticatedUser.class), new I18nConfiguration(locale).messageSource(), locale);
         var view = controller.list();
         button(view, "Search").click();
-        grid(view, 0).select(row);
         var card = controller.content(QueryParameters.simple(Map.of("details", row.name())));
         verify(client).openLdapCard("sam", false);
         assertTrue(children(card).filter(Span.class::isInstance).map(Span.class::cast)
                 .anyMatch(span -> span.isVisible() && span.getText().startsWith("Access denied")));
         var messages = children(view).filter(Span.class::isInstance).map(Span.class::cast)
                 .filter(Span::isVisible).map(Span::getText).toList();
-        assertTrue(messages.stream().anyMatch(value -> value.contains("Refine")));
+        assertTrue(messages.stream().anyMatch(value -> value.contains("Refine") && value.contains("omitted")));
     }
 
     @Test
@@ -225,6 +276,34 @@ class CatalogViewTest {
         var fields = children(layout).filter(TextField.class::isInstance).map(TextField.class::cast).toList();
         assertEquals(List.of("a", "b", "52"), fields.stream().map(field -> field.getValue()).toList());
         assertTrue(fields.stream().allMatch(field -> field.isReadOnly()));
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = DirectoryProvider.class, names = {"FREEIPA", "OPENLDAP"})
+    void ldapAdminCanEditImmediatelyAfterBackOnlyWhileCardExists(DirectoryProvider provider) {
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(
+                "test", null, AuthorityUtils.createAuthorityList("ROLE_ADMIN")));
+        var locale = mock(LocaleService.class);
+        Locale language = Locale.forLanguageTag("ru");
+        when(locale.getCurrentLocale()).thenReturn(language);
+        var messages = new I18nConfiguration(locale).messageSource();
+        var client = mock(LdapCatalogClient.class);
+        var adapter = new DirectoryBrowseService.LdapCatalog(client,
+                provider == DirectoryProvider.OPENLDAP ? "openldap" : "freeipa");
+        for (boolean group : List.of(false, true)) {
+            var profile = Map.of("cn", List.of("Lab"));
+            if (provider == DirectoryProvider.OPENLDAP) when(client.openLdapCard("lab", group)).thenReturn(profile, Map.of());
+            else if (group) when(client.freeIpaGroupDetails("lab")).thenReturn(profile, Map.of());
+            else when(client.freeIpaUserDetails("lab")).thenReturn(profile, Map.of());
+            var controller = new CatalogListController(group, adapter, mock(AuthenticatedUser.class), messages, locale);
+            var card = (CatalogCard) controller.content(QueryParameters.simple(Map.of("details", "lab")));
+            assertEquals(messages.getMessage("common.edit", null, language),
+                    controller.menu().getItems().get(1).getElement().getAttribute("aria-label"));
+            card.reload();
+            assertEquals(2, controller.menu().getItems().size());
+            assertEquals(messages.getMessage("common.refresh", null, language),
+                    controller.menu().getItems().get(1).getElement().getAttribute("aria-label"));
+        }
     }
 
     @ParameterizedTest
@@ -259,13 +338,17 @@ class CatalogViewTest {
                     new I18nConfiguration(locale).messageSource(), locale);
             var card = (CatalogCard) controller.content(QueryParameters.simple(Map.of("details", id)));
             assertTrue(controller.showingCard());
-            assertEquals(2, controller.menu().getItems().size());
+            boolean hasPolicy = !group && provider == DirectoryProvider.OPENLDAP;
+            assertEquals(hasPolicy ? 3 : 2, controller.menu().getItems().size());
+            assertEquals(hasPolicy, controller.menu().getItems().stream()
+                    .anyMatch(item -> "Password policy".equals(item.getText())));
             assertTrue(children(card).anyMatch(TextField.class::isInstance));
             assertEquals(!group, children(card).anyMatch(Avatar.class::isInstance));
             assertEquals(group ? List.of("Team", "Second") : List.of(), children(card)
                     .filter(H5.class::isInstance).map(H5.class::cast).map(H5::getText).toList());
             assertEquals(group, children(card).anyMatch(Grid.class::isInstance));
             card.reload();
+            assertEquals(2, controller.menu().getItems().size());
             assertFalse(children(card).anyMatch(Grid.class::isInstance));
             assertFalse(children(card).anyMatch(H5.class::isInstance));
             assertFalse(children(card).anyMatch(TextField.class::isInstance));
@@ -308,7 +391,7 @@ class CatalogViewTest {
                 "name", com.vaadin.flow.data.provider.SortDirection.DESCENDING, 1, "name007");
         controller.restore(state);
         assertEquals("name014", users.getListDataView().getItem(0).name());
-        assertEquals("name007", users.asSingleSelect().getValue().name());
+        assertTrue(users.getSelectedItems().isEmpty());
         assertEquals("draft", children(view).filter(TextField.class::isInstance)
                 .map(TextField.class::cast).findFirst().orElseThrow().getValue());
         button(view, "Previous page").click();

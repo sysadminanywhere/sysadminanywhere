@@ -21,6 +21,16 @@ import java.util.function.Function;
 
 
 public final class DirectoryList extends VerticalLayout {
+    public static void configureSelection(Grid<?> grid) {
+        grid.setSelectionMode(com.sysadminanywhere.security.UiAuthorization.isAdmin()
+                ? Grid.SelectionMode.MULTI : Grid.SelectionMode.NONE);
+    }
+
+    static <T> T singleSelection(Grid<T> grid) {
+        var items = grid.getSelectedItems();
+        return items.size() == 1 ? items.iterator().next() : null;
+    }
+
     public DirectoryList(String filtersLabel, Filters filters, Component status, Component grid) {
         super(new MobileFiltersToggle(filtersLabel, filters), filters, status, grid);
         setSizeFull();

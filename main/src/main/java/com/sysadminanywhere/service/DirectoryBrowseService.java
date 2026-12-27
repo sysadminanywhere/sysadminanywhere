@@ -53,7 +53,11 @@ public class DirectoryBrowseService {
         }
     }
 
-    public record CatalogPage(List<Entry> entries, URI next, boolean limitReached) {}
+    public record CatalogPage(List<Entry> entries, URI next, boolean limitReached, boolean omittedIdentifiers) {
+        public CatalogPage(List<Entry> entries, URI next, boolean limitReached) {
+            this(entries, next, limitReached, false);
+        }
+    }
 
     public sealed interface CatalogAdapter permits LdapCatalog, EntraCatalog {
         Map<String, List<String>> details(boolean group, String id);
@@ -72,7 +76,7 @@ public class DirectoryBrowseService {
         @Override
         public CatalogPage search(boolean groups, String query, URI next) {
             var result = groups ? client.groups(provider, query, 1000) : client.users(provider, query, 1000);
-            return new CatalogPage(result.entries(), null, result.limitReached());
+            return new CatalogPage(result.entries(), null, result.limitReached(), result.omittedIdentifiers());
         }
 
         @Override
