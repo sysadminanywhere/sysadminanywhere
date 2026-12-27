@@ -340,10 +340,15 @@ public class UserDetailsView extends Div implements BeforeEnterObserver, MenuCon
         MenuBar menuBar = new MenuBar();
         menuBar.addItem(getMessage("users_view.title"),
                 event -> getUI().ifPresent(ui -> ui.navigate(UsersView.ROUTE, back)));
-        if (!UiAuthorization.isAdmin()) return menuBar;
-        MenuHelper.createIconItem(menuBar, "/icons/pencil.svg", getMessage("common.edit"), event -> {
-            updateDialog().open();
+        boolean admin = UiAuthorization.isAdmin();
+        if (admin) {
+            MenuHelper.createIconItem(menuBar, "/icons/pencil.svg", getMessage("common.edit"), event -> updateDialog().open());
+        }
+        MenuHelper.createIconItem(menuBar, "/icons/refresh.svg", getMessage("common.refresh"), event -> {
+            updateView();
+            if (user == null) getUI().ifPresent(ui -> ui.navigate(UsersView.ROUTE, back));
         });
+        if (!admin) return menuBar;
         MenuHelper.createIconItem(menuBar, "/icons/portrait.svg", getMessage("user_details_view.photo"), event -> {
             updatePhotoDialog().open();
         });

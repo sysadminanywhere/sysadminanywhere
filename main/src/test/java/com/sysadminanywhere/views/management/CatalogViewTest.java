@@ -88,6 +88,9 @@ class CatalogViewTest {
                         assertEquals(messages.getMessage("common.new", null, language),
                                 view.menu().getItems().get(1).getElement().getAttribute("aria-label"));
                     }
+                    String capabilities = messages.getMessage("openldap.capabilities", null, language);
+                    assertEquals(provider == DirectoryProvider.OPENLDAP, children(view.list())
+                            .anyMatch(component -> component instanceof Button button && capabilities.equals(button.getText())));
                     String title = messages.getMessage("common.details", null, language);
                     var details = children(view.list()).filter(Button.class::isInstance).map(Button.class::cast)
                             .filter(b -> title.equals(b.getText())).findFirst();
@@ -459,7 +462,48 @@ class CatalogViewTest {
     }
 
     @Test
-    void activeDirectoryReaderOnlyGetsReturnActionOnCards() {
+    void activeDirectoryGroupShowsDirectMembersAndClearsPreviousResults() {
+        var locale = mock(LocaleService.class);
+        when(locale.getCurrentLocale()).thenReturn(Locale.ENGLISH);
+        var view = new GroupDetailsView(mock(GroupsService.class), new I18nConfiguration(locale).messageSource(), locale);
+        var members = children(view).filter(com.sysadminanywhere.control.Members.class::isInstance)
+                .map(com.sysadminanywhere.control.Members.class::cast).findFirst().orElseThrow();
+        members.update("Lab", List.of("CN=Sam,OU=One,DC=test", "CN=Sam,OU=Two,DC=test"));
+        var list = grid(members, 0);
+        assertEquals("Direct members of Lab", list.getElement().getAttribute("aria-label"));
+        assertTrue(list.isVisible());
+        assertEquals(2, list.getListDataView().getItemCount());
+        members.update("Lab", null);
+        assertFalse(list.isVisible());
+        assertEquals(0, list.getListDataView().getItemCount());
+    }
+
+    @Test
+    void activeDirectoryListMenusRespectRoleInBothLanguages() {
+        var locale = mock(LocaleService.class);
+        var messages = new I18nConfiguration(locale).messageSource();
+        var user = mock(AuthenticatedUser.class);
+        var groups = mock(GroupsService.class);
+        var browsing = mock(DirectoryBrowseService.class);
+        for (Locale language : List.of(Locale.ENGLISH, Locale.forLanguageTag("ru"))) {
+            when(locale.getCurrentLocale()).thenReturn(language);
+            for (boolean admin : List.of(false, true)) {
+                SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(
+                        "test", null, AuthorityUtils.createAuthorityList(admin ? "ROLE_ADMIN" : "ROLE_READER")));
+                var usersView = new UsersView(mock(UsersService.class), groups, user, mock(SettingsService.class),
+                        messages, locale, browsing);
+                var groupsView = new GroupsView(groups, messages, locale, user, browsing);
+                for (var menu : List.of(usersView.getMenu(), groupsView.getMenu())) {
+                    assertEquals(admin ? 4 : 1, menu.getItems().size());
+                    assertEquals(messages.getMessage("common.refresh", null, language),
+                            menu.getItems().getFirst().getElement().getAttribute("aria-label"));
+                }
+            }
+        }
+    }
+
+    @Test
+    void activeDirectoryReaderOnlyGetsReturnAndRefreshOnCards() {
         var locale = mock(LocaleService.class);
         when(locale.getCurrentLocale()).thenReturn(Locale.ENGLISH);
         var messages = new I18nConfiguration(locale).messageSource();
@@ -467,12 +511,16 @@ class CatalogViewTest {
                 "test", null, AuthorityUtils.createAuthorityList("ROLE_READER")));
         var user = new UserDetailsView(mock(UsersService.class), messages, locale);
         var group = new GroupDetailsView(mock(GroupsService.class), messages, locale);
-        assertEquals(List.of("Users"), user.getMenu().getItems().stream().map(item -> item.getText()).toList());
-        assertEquals(List.of("Groups"), group.getMenu().getItems().stream().map(item -> item.getText()).toList());
+        assertEquals("Users", user.getMenu().getItems().getFirst().getText());
+        assertEquals("Groups", group.getMenu().getItems().getFirst().getText());
+        for (var menu : List.of(user.getMenu(), group.getMenu())) {
+            assertEquals(2, menu.getItems().size());
+            assertEquals("Refresh", menu.getItems().get(1).getElement().getAttribute("aria-label"));
+        }
         SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(
                 "test", null, AuthorityUtils.createAuthorityList("ROLE_ADMIN")));
-        assertTrue(user.getMenu().getItems().size() > 1);
-        assertTrue(group.getMenu().getItems().size() > 1);
+        assertTrue(user.getMenu().getItems().size() > 2);
+        assertTrue(group.getMenu().getItems().size() > 2);
     }
 
     private static Stream<Component> children(Component parent) {

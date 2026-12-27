@@ -1,6 +1,7 @@
 package com.sysadminanywhere.views.management.groups;
 
 import com.sysadminanywhere.control.MenuControl;
+import com.sysadminanywhere.security.UiAuthorization;
 import com.sysadminanywhere.domain.MenuHelper;
 import com.sysadminanywhere.common.directory.model.GroupEntry;
 import com.sysadminanywhere.common.directory.dto.BulkOperationResult;
@@ -114,6 +115,7 @@ public class GroupsView extends Div implements MenuControl, HasDynamicTitle, Bef
             refreshGrid();
         });
 
+        if (!UiAuthorization.isAdmin()) return menuBar;
         MenuHelper.createIconItem(menuBar, "/icons/plus.svg", getMessage("common.new"), event -> {
             addDialog(this::refreshGrid).open();
         });

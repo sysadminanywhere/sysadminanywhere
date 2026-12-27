@@ -328,8 +328,7 @@ public class MainLayout extends AppLayout implements AfterNavigationObserver, Be
         menuLayout.removeAll();
 
         Component view = getContent();
-        boolean sharedCatalog = directoryProvider != DirectoryProvider.AD
-                && (view instanceof UsersView || view instanceof GroupsView);
+        boolean sharedCatalog = view instanceof UsersView || view instanceof GroupsView;
         boolean directoryCard = view instanceof UserDetailsView || view instanceof GroupDetailsView;
         if (view instanceof MenuControl menu && (currentAdminState || view instanceof MeView || sharedCatalog || directoryCard)) {
             menuLayout.add(menu.getMenu());

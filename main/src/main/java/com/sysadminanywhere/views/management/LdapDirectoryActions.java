@@ -92,6 +92,7 @@ final class LdapDirectoryActions extends VerticalLayout {
         if (freeIpa) {
             if (admin) configureFreeIpaActions(tools, actions);
         } else {
+            tools.add(new Button(text("openldap.capabilities"), event -> openCapabilities()));
             if (!groupTab) {
                 tools.add(new Button(text("openldap.schema"), event -> openSchema()));
                 Button browseOu = new Button(text("openldap.browse_ou"), event -> {
@@ -250,6 +251,9 @@ final class LdapDirectoryActions extends VerticalLayout {
         });
 
         var actions = new HorizontalLayout(up, open);
+        actions.setWrap(true);
+        actions.setWidthFull();
+        path.getStyle().set("overflow-wrap", "anywhere");
         if (openLdapCapabilities != null && openLdapCapabilities.manageOrganizationalUnits()) {
             actions.add(new Button(text("openldap.create_ou"), event -> createOpenLdapOu(parents.peek(), load)));
             Button editOu = new Button(text("openldap.edit_description"), event -> {
@@ -636,6 +640,30 @@ final class LdapDirectoryActions extends VerticalLayout {
         dialog.open();
     }
 
+    private void openCapabilities() {
+        Dialog dialog = new Dialog();
+        dialog.setHeaderTitle(text("openldap.capabilities"));
+        dialog.setWidth("min(36rem, 95vw)");
+        dialog.getFooter().add(new Button(text("openldap.schema_close"), event -> dialog.close()));
+        try {
+            var capabilities = directory.openLdapCapabilities();
+            var profile = directory.openLdapUserProfile();
+            var base = capabilities.organizationalUnitBaseDn();
+            var details = new VerticalLayout(
+                    new Span(text("openldap.capability_profile", profile.objectClass(), profile.loginAttribute())),
+                    new Span(text("openldap.capability_base", base == null ? text("openldap.not_configured") : base)),
+                    new Span(text("openldap.capability_ou", text(capabilities.manageOrganizationalUnits() ? "common.yes" : "common.no"))),
+                    new Span(text("openldap.capability_policy", text(capabilities.managePasswordPolicies() ? "common.yes" : "common.no"))),
+                    new Span(text("openldap.capability_acl")));
+            details.setPadding(false);
+            details.getStyle().set("overflow-wrap", "anywhere");
+            dialog.add(details);
+        } catch (RestClientException exception) {
+            dialog.add(new Span(text("openldap.read_error")));
+        }
+        dialog.open();
+    }
+
     private void openSchema() {
         Dialog dialog = new Dialog();
         dialog.setHeaderTitle(text("openldap.schema"));
@@ -651,6 +679,7 @@ final class LdapDirectoryActions extends VerticalLayout {
             filter.setValueChangeMode(com.vaadin.flow.data.value.ValueChangeMode.EAGER);
 
             Grid<String> definitions = new Grid<>();
+            definitions.addThemeVariants(com.vaadin.flow.component.grid.GridVariant.WRAP_CELL_CONTENT);
             definitions.addColumn(value -> value).setHeader(text("openldap.schema_definition"));
             definitions.setHeight("min(25rem, 50vh)");
             Runnable update = () -> {
@@ -722,7 +751,7 @@ final class LdapDirectoryActions extends VerticalLayout {
         editDialog("freeipa.create", fields, values -> {
             String identifier = values.remove("name");
             directory.create("users", identifier, values);
-        });
+        }, resetSearch);
     }
 
     private void createFreeIpaGroup() {
@@ -739,6 +768,8 @@ final class LdapDirectoryActions extends VerticalLayout {
         dialog.add(form);
         dialog.getFooter().add(new Button(text("freeipa.cancel"), event -> dialog.close()),
                 new Button(text("freeipa.save"), event -> {
+                    name.setInvalid(name.getValue().isBlank());
+                    if (name.isInvalid()) return;
                     String value = gid.getValue().strip();
                     Long gidNumber = null;
                     if (gid.isEnabled() && !value.isEmpty()) {
@@ -754,7 +785,7 @@ final class LdapDirectoryActions extends VerticalLayout {
                     var settings = new FreeIpaGroupSettings(description.getValue(), posix.getValue(), gidNumber);
                     update(() -> directory.createFreeIpaGroup(name.getValue(), settings), () -> {
                         dialog.close();
-                        refresh.run();
+                        resetSearch.run();
                     });
                 }));
         dialog.open();
@@ -764,7 +795,7 @@ final class LdapDirectoryActions extends VerticalLayout {
         var name = new TextField(text("freeipa.user_detail.uid"));
         name.setRequired(true);
         editDialog("freeipa.restore_user", Map.of("name", name),
-                values -> directory.restoreFreeIpaUser(values.get("name")));
+                values -> directory.restoreFreeIpaUser(values.get("name")), resetSearch);
     }
 
     private void resetPassword() {
@@ -773,7 +804,7 @@ final class LdapDirectoryActions extends VerticalLayout {
         PasswordField password = new PasswordField(text("freeipa.password"));
         password.setRequired(true);
         editDialog("freeipa.password", Map.of("password", password),
-                values -> directory.updateUser("password", entry.name(), values));
+                values -> directory.updateUser("password", entry.name(), values), refresh);
     }
 
     private void deleteEntry() {
@@ -785,7 +816,7 @@ final class LdapDirectoryActions extends VerticalLayout {
     }
 
     private void editDialog(String action, Map<String, AbstractField<?, String>> fields,
-                            Consumer<Map<String, String>> save) {
+                            Consumer<Map<String, String>> save, Runnable afterSave) {
         Dialog dialog = new Dialog();
         dialog.setHeaderTitle(text(action));
         VerticalLayout form = new VerticalLayout();
@@ -794,10 +825,17 @@ final class LdapDirectoryActions extends VerticalLayout {
         dialog.getFooter().add(new Button(text("freeipa.cancel"), event -> dialog.close()),
                 new Button(text("freeipa.save"), event -> {
                     Map<String, String> values = new LinkedHashMap<>();
-                    fields.forEach((key, field) -> values.put(key, field.getValue()));
+                    for (var entry : fields.entrySet()) {
+                        var field = entry.getValue();
+                        if (field instanceof TextField input) {
+                            input.setInvalid(input.isRequired() && input.getValue().isBlank());
+                            if (input.isInvalid()) return;
+                        }
+                        values.put(entry.getKey(), field.getValue());
+                    }
                     update(() -> save.accept(values), () -> {
                         dialog.close();
-                        refresh.run();
+                        afterSave.run();
                     });
                 }));
         dialog.open();

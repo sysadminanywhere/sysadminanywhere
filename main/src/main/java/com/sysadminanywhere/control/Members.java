@@ -1,97 +1,43 @@
 package com.sysadminanywhere.control;
 
-import com.sysadminanywhere.common.directory.dto.EntryDto;
-import com.sysadminanywhere.domain.ADHelper;
-import com.sysadminanywhere.service.LdapService;
 import com.sysadminanywhere.service.LocaleService;
-import org.springframework.context.MessageSource;
-import com.vaadin.flow.component.Composite;
-import com.vaadin.flow.component.HasComponents;
-import com.vaadin.flow.component.HasSize;
-import com.vaadin.flow.component.button.Button;
-import com.vaadin.flow.component.button.ButtonVariant;
-import com.vaadin.flow.component.html.Div;
+import com.vaadin.flow.component.grid.Grid;
 import com.vaadin.flow.component.html.H5;
-import com.vaadin.flow.component.icon.Icon;
-import com.vaadin.flow.component.icon.VaadinIcon;
-import com.vaadin.flow.component.listbox.ListBox;
-import com.vaadin.flow.component.orderedlayout.FlexComponent;
-import com.vaadin.flow.component.orderedlayout.HorizontalLayout;
+import com.vaadin.flow.component.html.Span;
+import com.vaadin.flow.component.orderedlayout.VerticalLayout;
+import org.springframework.context.MessageSource;
 
-import java.util.ArrayList;
 import java.util.List;
 
-public class Members extends Composite<Div> implements HasComponents, HasSize {
+public class Members extends VerticalLayout {
 
-    ListBox<String> listMembers = new ListBox<>();
-    Div div = new Div();
+    private final Grid<String> grid = new Grid<>();
+    private final H5 title = new H5();
+    private final Span empty;
+    private final MessageSource messages;
+    private final LocaleService locale;
 
-    Button plusButton = new Button(new Icon(VaadinIcon.PLUS));
-    Button minusButton = new Button(new Icon(VaadinIcon.MINUS));
-
-    private final MessageSource messageSource;
-    private final LocaleService localeService;
-
-    public Members(MessageSource messageSource, LocaleService localeService) {
-        this.messageSource = messageSource;
-        this.localeService = localeService;
-        setMinWidth("300px");
-
-        listMembers.addValueChangeListener(event -> {
-            if (event != null)
-                minusButton.setEnabled(true);
-        });
+    public Members(MessageSource messages, LocaleService locale) {
+        this.messages = messages;
+        this.locale = locale;
+        setPadding(false);
+        grid.setHeight("16rem");
+        grid.setSelectionMode(Grid.SelectionMode.NONE);
+        grid.addColumn(value -> value).setHeader(messages.getMessage("freeipa.member_dn", null, locale.getCurrentLocale()));
+        empty = new Span(messages.getMessage("catalog.no_members", null, locale.getCurrentLocale()));
+        empty.getElement().setAttribute("role", "status");
+        add(title, empty, grid);
+        setVisible(false);
     }
 
-    public void update(LdapService ldapService, String cn) {
-        List<EntryDto> list = ldapService.search("(cn=" + cn + ")");
-        listMembers.clear();
-
-        if (!list.isEmpty()) {
-            EntryDto entry = list.get(0);
-            Object attribute = entry.getAttributes().get("member");
-
-            if (attribute != null && attribute instanceof List) {
-                List<String> items = new ArrayList<>();
-                for (Object v : (List<Object>) attribute) {
-                    items.add(ADHelper.ExtractCN(v.toString()));
-                }
-                listMembers.setItems(items);
-            }
-        }
+    public void update(String name, List<String> members) {
+        String label = messages.getMessage("catalog.members", new Object[]{name}, locale.getCurrentLocale());
+        title.setText(label);
+        grid.getElement().setAttribute("aria-label", label);
+        List<String> values = members == null ? List.of() : members;
+        grid.setItems(values);
+        grid.setVisible(!values.isEmpty());
+        empty.setVisible(values.isEmpty());
+        setVisible(true);
     }
-
-    @Override
-    public Div initContent() {
-        listMembers.getStyle().setMarginTop("10px");
-
-        plusButton = new Button(new Icon(VaadinIcon.PLUS));
-        plusButton.addThemeVariants(ButtonVariant.LUMO_ICON);
-
-        minusButton = new Button(new Icon(VaadinIcon.MINUS));
-        minusButton.addThemeVariants(ButtonVariant.LUMO_ICON);
-        minusButton.setEnabled(false);
-
-        H5 title = new H5(getMessage("members.title"));
-        title.getStyle().setMarginTop("10px");
-        title.setWidth("50%");
-
-        HorizontalLayout layoutWithoutSpacing = new HorizontalLayout(plusButton, minusButton);
-        layoutWithoutSpacing.setSpacing(false);
-        layoutWithoutSpacing.getThemeList().add("spacing-xs");
-        layoutWithoutSpacing.setJustifyContentMode(FlexComponent.JustifyContentMode.END);
-        layoutWithoutSpacing.setWidth("50%");
-
-        HorizontalLayout layout = new HorizontalLayout(title /*, layoutWithoutSpacing*/ );
-        layout.setWidthFull();
-
-        div.add(layout, listMembers);
-
-        return div;
-    }
-
-    private String getMessage(String key) {
-        return messageSource.getMessage(key, null, localeService.getCurrentLocale());
-    }
-
 }

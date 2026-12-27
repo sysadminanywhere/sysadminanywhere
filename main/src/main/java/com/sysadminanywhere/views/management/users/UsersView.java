@@ -4,6 +4,7 @@ import com.sysadminanywhere.common.directory.model.UserEntry;
 import com.sysadminanywhere.common.directory.model.GroupEntry;
 import com.sysadminanywhere.common.directory.dto.BulkOperationResult;
 import com.sysadminanywhere.control.MenuControl;
+import com.sysadminanywhere.security.UiAuthorization;
 import com.sysadminanywhere.domain.MenuHelper;
 import com.sysadminanywhere.model.Settings;
 import com.sysadminanywhere.security.AuthenticatedUser;
@@ -137,6 +138,7 @@ public class UsersView extends Div implements MenuControl, HasDynamicTitle, Befo
             refreshGrid();
         });
 
+        if (!UiAuthorization.isAdmin()) return menuBar;
         MenuHelper.createIconItem(menuBar, "/icons/plus.svg", getMessage("common.new"), event -> {
             addDialog(this::refreshGrid).open();
         });

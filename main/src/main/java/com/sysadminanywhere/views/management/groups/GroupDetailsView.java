@@ -89,7 +89,7 @@ public class GroupDetailsView extends Div implements BeforeEnterObserver, MenuCo
                 lblDescription.setText(group.getDescription());
 
                 memberOf.update(groupsService.getLdapService(), id);
-                members.update(groupsService.getLdapService(), id);
+                members.update(group.getCn(), group.getMembers());
             }
         }
     }
@@ -138,7 +138,7 @@ public class GroupDetailsView extends Div implements BeforeEnterObserver, MenuCo
 
         Card card = new Card();
         card.add(memberOf);
-        verticalLayout.add(card);
+        verticalLayout.add(card, members);
     }
 
     private ConfirmDialog deleteDialog() {
@@ -169,10 +169,15 @@ public class GroupDetailsView extends Div implements BeforeEnterObserver, MenuCo
         MenuBar menuBar = new MenuBar();
         menuBar.addItem(getMessage("groups_view.title"),
                 event -> getUI().ifPresent(ui -> ui.navigate(GroupsView.ROUTE, back)));
-        if (!UiAuthorization.isAdmin()) return menuBar;
-        MenuHelper.createIconItem(menuBar, "/icons/pencil.svg", getMessage("common.edit"), event -> {
-            updateDialog().open();
+        boolean admin = UiAuthorization.isAdmin();
+        if (admin) {
+            MenuHelper.createIconItem(menuBar, "/icons/pencil.svg", getMessage("common.edit"), event -> updateDialog().open());
+        }
+        MenuHelper.createIconItem(menuBar, "/icons/refresh.svg", getMessage("common.refresh"), event -> {
+            updateView();
+            if (group == null) getUI().ifPresent(ui -> ui.navigate(GroupsView.ROUTE, back));
         });
+        if (!admin) return menuBar;
         MenuHelper.createIconItem(menuBar, "/icons/trash.svg", getMessage("group_details_view.delete"), event -> {
             deleteDialog().open();
         });

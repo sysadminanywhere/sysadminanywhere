@@ -23,6 +23,8 @@ import com.sysadminanywhere.service.UsersService;
 import com.sysadminanywhere.views.management.users.UpdateUserDialog;
 import java.util.function.Function;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.client.HttpClientErrorException;
 
 import java.util.List;
 import java.util.Locale;
@@ -113,6 +115,35 @@ class DirectoryEditorTest {
         button(dialog, "common.save").click();
         verify(client).updateUser("attributes", "test", Map.of("sn", "Smith"));
         verify(refresh).run();
+    }
+
+    @Test
+    void delegatedFreeIpaUserEditKeepsDraftOnDeniedWrite() {
+        when(client.freeIpaUserDetails("test")).thenReturn(Map.of("sn", List.of("Old")));
+        doThrow(new HttpClientErrorException(HttpStatus.FORBIDDEN))
+                .when(client).updateUser("attributes", "test", Map.of("sn", "New"));
+        var dialog = edit("freeipa", false);
+        var tabs = children(dialog).filter(TabSheet.class::isInstance).map(TabSheet.class::cast).findFirst().orElseThrow();
+        var surname = field(tabs.getComponent(tabs.getSelectedTab()), "update_user_dialog.last_name");
+        surname.setValue("New");
+        button(dialog, "common.save").click();
+        assertEquals("freeipa.write_denied", error(dialog));
+        assertEquals("New", surname.getValue());
+        verifyNoInteractions(refresh);
+    }
+
+    @Test
+    void delegatedFreeIpaGroupEditKeepsDraftOnDeniedWrite() {
+        when(client.freeIpaGroupDetails("test")).thenReturn(Map.of("description", List.of("Old")));
+        doThrow(new HttpClientErrorException(HttpStatus.FORBIDDEN))
+                .when(client).updateGroup("test", new FreeIpaGroupSettings("New", null, null));
+        var dialog = edit("freeipa", true);
+        var description = field(dialog, "update_group_dialog.description");
+        description.setValue("New");
+        button(dialog, "common.save").click();
+        assertEquals("freeipa.write_denied", error(dialog));
+        assertEquals("New", description.getValue());
+        verifyNoInteractions(refresh);
     }
 
     @Test
