@@ -82,11 +82,17 @@ class CatalogViewTest {
                         "test", null, AuthorityUtils.createAuthorityList(admin ? "ROLE_ADMIN" : "ROLE_READER")));
                 for (boolean groups : List.of(false, true)) {
                     var view = new CatalogListController(groups, adapter, mock(AuthenticatedUser.class), messages, locale);
-                    assertEquals(admin && provider != DirectoryProvider.ENTRA_ID ? (groups ? 2 : 3) : 1,
+                    assertEquals(admin && provider != DirectoryProvider.ENTRA_ID ? (groups ? 3 : 4) : 1,
                             view.menu().getItems().size());
                     if (admin && provider != DirectoryProvider.ENTRA_ID) {
                         assertEquals(messages.getMessage("common.new", null, language),
                                 view.menu().getItems().get(1).getElement().getAttribute("aria-label"));
+                        assertEquals(messages.getMessage("common.import", null, language),
+                                view.menu().getItems().get(2).getElement().getAttribute("aria-label"));
+                    }
+                    if (admin && !groups && provider != DirectoryProvider.ENTRA_ID) {
+                        assertEquals(messages.getMessage("common.actions", null, language),
+                                view.menu().getItems().getLast().getText());
                     }
                     String capabilities = messages.getMessage("openldap.capabilities", null, language);
                     assertEquals(provider == DirectoryProvider.OPENLDAP, children(view.list())
@@ -493,6 +499,10 @@ class CatalogViewTest {
                 var usersView = new UsersView(mock(UsersService.class), groups, user, mock(SettingsService.class),
                         messages, locale, browsing);
                 var groupsView = new GroupsView(groups, messages, locale, user, browsing);
+                if (admin) {
+                    assertEquals(messages.getMessage("common.actions", null, language),
+                            usersView.getMenu().getItems().getLast().getText());
+                }
                 for (var menu : List.of(usersView.getMenu(), groupsView.getMenu())) {
                     assertEquals(admin ? 4 : 1, menu.getItems().size());
                     assertEquals(messages.getMessage("common.refresh", null, language),
@@ -521,6 +531,43 @@ class CatalogViewTest {
                 "test", null, AuthorityUtils.createAuthorityList("ROLE_ADMIN")));
         assertTrue(user.getMenu().getItems().size() > 2);
         assertTrue(group.getMenu().getItems().size() > 2);
+    }
+
+    @Test
+    void failedAdCardsKeepOnlyReturnAndRetryForAdministrators() {
+        var locale = mock(LocaleService.class);
+        when(locale.getCurrentLocale()).thenReturn(Locale.ENGLISH);
+        var messages = new I18nConfiguration(locale).messageSource();
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(
+                "test", null, AuthorityUtils.createAuthorityList("ROLE_ADMIN")));
+        var event = mock(com.vaadin.flow.router.BeforeEnterEvent.class);
+        when(event.getLocation()).thenReturn(new com.vaadin.flow.router.Location("details"));
+        when(event.getRouteParameters()).thenReturn(new com.vaadin.flow.router.RouteParameters("id", "test"));
+        var users = mock(UsersService.class);
+        when(users.getByCN("test")).thenThrow(new org.springframework.web.client.HttpClientErrorException(
+                org.springframework.http.HttpStatus.FORBIDDEN));
+        var user = new UserDetailsView(users, messages, locale);
+        var group = new GroupDetailsView(mock(GroupsService.class), messages, locale);
+        user.beforeEnter(event);
+        group.beforeEnter(event);
+        assertEquals(2, user.getMenu().getItems().size());
+        assertEquals(2, group.getMenu().getItems().size());
+    }
+
+    @Test
+    void removingImportFileDiscardsPreviewAndDisablesSubmission() {
+        var grid = new com.vaadin.flow.component.grid.Grid<String>();
+        var submit = new com.vaadin.flow.component.button.Button();
+        var clear = mock(Runnable.class);
+        var upload = DirectoryImport.upload(new com.vaadin.flow.component.upload.receivers.MultiFileMemoryBuffer(),
+                grid, submit, key -> key, clear);
+        grid.setItems("previous row");
+        com.vaadin.flow.component.ComponentUtil.fireEvent(upload,
+                new com.vaadin.flow.component.upload.FileRemovedEvent(upload, "preview.csv"));
+        verify(clear).run();
+        assertFalse(grid.isVisible());
+        assertFalse(submit.isEnabled());
+        assertEquals(0, grid.getListDataView().getItemCount());
     }
 
     private static Stream<Component> children(Component parent) {

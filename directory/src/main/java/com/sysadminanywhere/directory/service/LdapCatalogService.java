@@ -318,8 +318,8 @@ public class LdapCatalogService {
         if (group) validateOpenLdapGroupName(name);
         Dn dn = group ? openLdap.groupDn(name) : openLdapUserDn(name);
         String[] attributes = group
-                ? new String[]{"objectClass", "cn", "description", "gidNumber"}
-                : new String[]{"objectClass", "uid", "cn", "sn", "mail", "description", "uidNumber", "gidNumber", "homeDirectory"};
+                ? new String[]{"entryUUID", "objectClass", "cn", "description", "gidNumber"}
+                : new String[]{"entryUUID", "objectClass", "uid", "cn", "sn", "mail", "description", "uidNumber", "gidNumber", "homeDirectory"};
         return ldapService.executeAsCatalogUser(connection -> {
             var entry = connection.lookup(dn, attributes);
             if (group) {

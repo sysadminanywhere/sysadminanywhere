@@ -18,6 +18,16 @@ import static org.mockito.Mockito.when;
 
 class DirectoryBrowseServiceTest {
     @Test
+    void distinguishesInterruptedReadsFromUnconfirmedWrites() {
+        var failure = new org.springframework.web.client.ResourceAccessException("internal endpoint");
+        assertEquals("catalog.connection_lost", DirectoryBrowseService.directoryErrorKey(failure, "fallback"));
+        assertEquals("catalog.write_unconfirmed", DirectoryBrowseService.writeErrorKey(failure, "fallback"));
+        assertEquals("catalog.session_expired", DirectoryBrowseService.writeErrorKey(
+                new HttpClientErrorException(HttpStatus.UNAUTHORIZED), "fallback"));
+        assertEquals("fallback", DirectoryBrowseService.writeErrorKey(new IllegalStateException(), "fallback"));
+    }
+
+    @Test
     void entraAdapterKeepsObjectIdentityAndPageTokensForTheSharedViews() {
         var graph = mock(EntraGraphService.class);
         var adapter = entraAdapter(graph);

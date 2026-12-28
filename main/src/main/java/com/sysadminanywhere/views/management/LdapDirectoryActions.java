@@ -1,5 +1,6 @@
 package com.sysadminanywhere.views.management;
 
+import com.sysadminanywhere.service.DirectoryBrowseService;
 import com.sysadminanywhere.client.directory.LdapCatalogClient;
 import com.sysadminanywhere.common.directory.dto.FreeIpaGroupSettings;
 import com.sysadminanywhere.common.directory.dto.DirectorySearchResult;
@@ -913,12 +914,13 @@ final class LdapDirectoryActions extends VerticalLayout {
                 case 403 -> provider + ".write_denied";
                 case 404 -> provider + ".write_missing";
                 case 409 -> conflictMessage;
+                case 401, 429 -> catalog.errorKey(exception);
                 default -> provider + ".write_error";
             };
             showError.accept(text(key));
             return;
         } catch (RestClientException exception) {
-            showError.accept(text(provider + ".write_error"));
+            showError.accept(text(DirectoryBrowseService.writeErrorKey(exception, provider + ".write_error")));
             return;
         }
         refresh.run();

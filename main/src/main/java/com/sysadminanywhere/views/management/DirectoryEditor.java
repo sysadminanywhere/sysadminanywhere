@@ -1,5 +1,6 @@
 package com.sysadminanywhere.views.management;
 
+import com.sysadminanywhere.service.DirectoryBrowseService;
 import com.vaadin.flow.component.Component;
 import com.vaadin.flow.component.button.Button;
 import com.vaadin.flow.component.button.ButtonVariant;
@@ -14,6 +15,13 @@ import java.util.function.Function;
 
 public final class DirectoryEditor {
     private DirectoryEditor() {}
+
+    public static String saveErrorMessage(Exception exception, Function<String, String> text) {
+        if (exception instanceof IllegalArgumentException && exception.getMessage() != null) {
+            return exception.getMessage();
+        }
+        return text.apply(DirectoryBrowseService.writeErrorKey(exception, "common.error"));
+    }
 
     static Button editButton(String label, Runnable open) {
         var pencil = new SvgIcon("icons/pencil.svg");

@@ -519,12 +519,14 @@ public class FreeIpaAdminService {
 
     public Map<String, List<String>> userDetails(Authentication actor, String username) {
         return entryDetails(actor, "user_show", userName(username), List.of(
+                "dn", "ipauniqueid",
                 "uid", "givenname", "sn", "cn", "mail", "telephonenumber", "title",
                 "manager", "uidnumber", "gidnumber", "homedirectory", "loginshell", "memberof_group", "memberofindirect_group"));
     }
 
     public Map<String, List<String>> groupDetails(Authentication actor, String name) {
         return entryDetails(actor, "group_show", groupName(name), List.of(
+                "dn", "ipauniqueid",
                 "cn", "description", "gidnumber", "member_user", "member_group",
                 "memberindirect_user", "memberindirect_group", "membermanager_user", "membermanager_group",
                 "memberof_group", "memberofindirect_group"));

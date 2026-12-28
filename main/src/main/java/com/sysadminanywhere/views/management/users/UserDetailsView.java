@@ -5,6 +5,9 @@ import com.sysadminanywhere.control.MemberOf;
 import com.sysadminanywhere.control.MenuControl;
 import com.sysadminanywhere.domain.MenuHelper;
 import com.sysadminanywhere.security.UiAuthorization;
+import com.sysadminanywhere.service.DirectoryBrowseService;
+import com.vaadin.flow.component.html.Span;
+import org.springframework.web.client.RestClientException;
 import com.sysadminanywhere.service.LocaleService;
 import com.sysadminanywhere.service.UsersService;
 import com.sysadminanywhere.views.management.DirectoryReturn;
@@ -81,8 +84,14 @@ public class UserDetailsView extends Div implements BeforeEnterObserver, MenuCon
         return messageSource.getMessage(key, null, localeService.getCurrentLocale());
     }
 
+    private final VerticalLayout verticalLayout = new VerticalLayout();
+    private final Span loadError = new Span();
+    private final MenuBar menuBar = new MenuBar();
+
     private void updateView() {
-        if (id != null) {
+        if (id == null) return;
+        String error = null;
+        try {
             user = usersService.getByCN(id);
 
             if (user != null) {
@@ -100,8 +109,17 @@ public class UserDetailsView extends Div implements BeforeEnterObserver, MenuCon
                 }
 
                 memberOf.update(usersService.getLdapService(), id);
+            } else {
+                error = "catalog.missing";
             }
+        } catch (RestClientException exception) {
+            user = null;
+            error = DirectoryBrowseService.directoryErrorKey(exception, "directory.unavailable");
         }
+        verticalLayout.setVisible(error == null);
+        loadError.setVisible(error != null);
+        if (error != null) loadError.setText(getMessage(error));
+        getMenu();
     }
 
     public UserDetailsView(UsersService usersService, MessageSource messageSource, LocaleService localeService) {
@@ -113,7 +131,9 @@ public class UserDetailsView extends Div implements BeforeEnterObserver, MenuCon
 
         addClassName("users-view");
 
-        VerticalLayout verticalLayout = new VerticalLayout();
+        loadError.getElement().setAttribute("role", "alert");
+        loadError.addClassName("directory-load-error");
+        loadError.setVisible(false);
         verticalLayout.setWidthFull();
 
         lblName.setText(getMessage("common.name"));
@@ -124,7 +144,7 @@ public class UserDetailsView extends Div implements BeforeEnterObserver, MenuCon
 
         avatar.setThemeName("xlarge");
 
-        add(verticalLayout);
+        add(loadError, verticalLayout);
 
 
         VerticalLayout verticalLayout2 = new VerticalLayout(lblName, lblDescription);
@@ -337,17 +357,15 @@ public class UserDetailsView extends Div implements BeforeEnterObserver, MenuCon
 
     @Override
     public MenuBar getMenu() {
-        MenuBar menuBar = new MenuBar();
+        menuBar.removeAll();
+        menuBar.setI18n(new MenuBar.MenuBarI18n().setMoreOptions(getMessage("common.more_options")));
         menuBar.addItem(getMessage("users_view.title"),
                 event -> getUI().ifPresent(ui -> ui.navigate(UsersView.ROUTE, back)));
-        boolean admin = UiAuthorization.isAdmin();
+        boolean admin = UiAuthorization.isAdmin() && !loadError.isVisible();
         if (admin) {
             MenuHelper.createIconItem(menuBar, "/icons/pencil.svg", getMessage("common.edit"), event -> updateDialog().open());
         }
-        MenuHelper.createIconItem(menuBar, "/icons/refresh.svg", getMessage("common.refresh"), event -> {
-            updateView();
-            if (user == null) getUI().ifPresent(ui -> ui.navigate(UsersView.ROUTE, back));
-        });
+        MenuHelper.createIconItem(menuBar, "/icons/refresh.svg", getMessage("common.refresh"), event -> updateView());
         if (!admin) return menuBar;
         MenuHelper.createIconItem(menuBar, "/icons/portrait.svg", getMessage("user_details_view.photo"), event -> {
             updatePhotoDialog().open();

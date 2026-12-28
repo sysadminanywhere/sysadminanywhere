@@ -140,6 +140,8 @@ public class GroupsController {
             log.info("Group created: {}", addGroup.getCn());
             return ResponseEntity.status(HttpStatus.CREATED).body(result);
 
+        } catch (org.springframework.web.server.ResponseStatusException e) {
+            return ResponseEntity.status(e.getStatusCode()).build();
         } catch (Exception e) {
             log.error("Error creating group", e);
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).build();

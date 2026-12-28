@@ -68,7 +68,11 @@ public final class CatalogListController {
         var filters = new DirectoryList.Filters(text(entra ? "entra.search_hint" : groups ? "common.cn" : "catalog.login"),
                 text("common.reset"), text("common.search"), this::search);
         search = filters.nameField();
-        filters.enableEnterSearch();
+        if (entra) filters.enableEnterSearch();
+        else {
+            filters.enableFieldSearch();
+            DirectoryList.enableKeyboardOpen(entries);
+        }
         search.setClearButtonVisible(true);
         search.setMaxLength(256);
         previousPage = new Button(text("catalog.previous_page"), event -> load(pages.previous()));
@@ -230,12 +234,17 @@ public final class CatalogListController {
     public MenuBar menu() {
         if (card != null) return card.menu();
         var menu = new MenuBar();
+        if (adapter instanceof LdapCatalog) menu.setI18n(new MenuBar.MenuBarI18n().setMoreOptions(text("common.more_options")));
         if (actions == null) {
             menu.addItem(text("common.refresh"), event -> search());
         } else {
             MenuHelper.createIconItem(menu, "/icons/refresh.svg", text("common.refresh"), event -> search());
             if (UiAuthorization.isAdmin()) {
                 MenuHelper.createIconItem(menu, "/icons/plus.svg", text("common.new"), event -> actions.create());
+                if (adapter instanceof LdapCatalog ldap) {
+                    MenuHelper.createIconItem(menu, "/icons/import.svg", text("common.import"),
+                            event -> new LdapImportDialog(ldap, groups, this::text, this::search).open());
+                }
             }
         }
         if (bulk != null) bulk.addTo(menu);

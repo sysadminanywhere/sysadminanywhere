@@ -17,7 +17,8 @@ import com.vaadin.flow.component.grid.GridVariant;
 import com.vaadin.flow.component.notification.Notification;
 import com.vaadin.flow.component.notification.NotificationVariant;
 import com.vaadin.flow.component.orderedlayout.VerticalLayout;
-import com.vaadin.flow.component.upload.Upload;
+import com.sysadminanywhere.views.management.DirectoryImport;
+import com.sysadminanywhere.views.management.ImportRollback;
 import com.vaadin.flow.component.upload.receivers.MultiFileMemoryBuffer;
 import org.apache.commons.csv.CSVFormat;
 import org.apache.commons.csv.CSVParser;
@@ -41,7 +42,7 @@ public class ImportUserDialog extends Dialog {
     private Map<String, Integer> headerMap = null;
     private final Grid<ImportPreviewRow> previewGrid = new Grid<>();
     private final List<ImportPreviewRow> previewRows = new ArrayList<>();
-    private final List<String> importedDistinguishedNames = new ArrayList<>();
+    private final ImportRollback rollback = new ImportRollback();
 
     public ImportUserDialog(UsersService usersService, MessageSource messageSource, LocaleService localeService, Runnable onSearch) {
         this.usersService = usersService;
@@ -64,8 +65,11 @@ public class ImportUserDialog extends Dialog {
         rollbackButton.setEnabled(false);
 
         MultiFileMemoryBuffer buffer = new MultiFileMemoryBuffer();
-        Upload upload = new Upload(buffer);
-        upload.setAcceptedFileTypes("text/csv", ".csv", ".xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+        var upload = DirectoryImport.upload(buffer, previewGrid, saveButton, this::getMessage, () -> {
+            csvRecords = java.util.List.of();
+            headerMap = null;
+            previewRows.clear();
+        });
 
         upload.addSucceededListener(event -> {
             String fileName = event.getFileName();
@@ -84,7 +88,7 @@ public class ImportUserDialog extends Dialog {
                 for (CSVRecord record : csvRecords) {
                     String error = validate(record);
                     previewRows.add(new ImportPreviewRow(record.getRecordNumber(), value(record, "displayName"),
-                            value(record, "accountName"), error == null ? "Ready" : "Invalid", error));
+                            value(record, "accountName"), getMessage(error == null ? "directory_import.ready" : "directory_import.invalid"), error));
                 }
                 previewGrid.setItems(previewRows);
                 previewGrid.setVisible(true);
@@ -119,6 +123,7 @@ public class ImportUserDialog extends Dialog {
                 return;
             }
 
+            saveButton.setEnabled(false);
             int imported = 0;
             int failed = 0;
             for (CSVRecord record : csvRecords) {
@@ -133,6 +138,10 @@ public class ImportUserDialog extends Dialog {
                 user.setFirstName(value(record, "firstName"));
                 user.setLastName(value(record, "lastName"));
                 user.setSamAccountName(value(record, "accountName"));
+                user.setCompany(value(record, "company"));
+                user.setDepartment(value(record, "department"));
+                user.setTitle(value(record, "title"));
+                user.setDescription(value(record, "description"));
                 try {
                     UserEntry newUser = usersService.add(
                             containerField.getValue(),
@@ -143,27 +152,15 @@ public class ImportUserDialog extends Dialog {
                             false,
                             true);
 
-                    if (hasValue(record, "company"))
-                        newUser.setCompany(value(record, "company"));
-
-                    if (hasValue(record, "department"))
-                        newUser.setDepartment(value(record, "department"));
-
-                    if (hasValue(record, "title"))
-                        newUser.setTitle(value(record, "title"));
-
-                    if (hasValue(record, "description"))
-                        newUser.setDescription(value(record, "description"));
-
-                    usersService.update(newUser);
-                    if (newUser.getDistinguishedName() != null) importedDistinguishedNames.add(newUser.getDistinguishedName());
+                    rollback.record(user.getCn(), newUser.getDistinguishedName(), newUser.getObjectGUID(),
+                            () -> preview.status(getMessage("directory_import.rolled_back")));
                     imported++;
-                    if (preview != null) preview.status("Imported");
+                    if (preview != null) preview.status(getMessage("directory_import.imported"));
                 } catch (Exception ex) {
                     failed++;
                     if (preview != null) {
-                        preview.status("Error");
-                        preview.error(ex.getMessage() == null ? "Import failed" : ex.getMessage());
+                        preview.status(getMessage("common.error"));
+                        preview.error(getMessage(ImportRollback.failureKey(ex)));
                     }
                 }
             }
@@ -171,8 +168,8 @@ public class ImportUserDialog extends Dialog {
             previewGrid.getDataProvider().refreshAll();
             Notification notification = Notification.show(getMessage("import_user_dialog.result", imported, failed));
             notification.addThemeVariants(failed == 0 ? NotificationVariant.LUMO_SUCCESS : NotificationVariant.LUMO_CONTRAST);
+            rollbackButton.setEnabled(rollback.size() > 0);
             onSearch.run();
-            rollbackButton.setEnabled(!importedDistinguishedNames.isEmpty());
         });
 
         saveButton.addThemeVariants(ButtonVariant.LUMO_PRIMARY);
@@ -192,14 +189,20 @@ public class ImportUserDialog extends Dialog {
         rollbackButton.addClickListener(e -> {
             ConfirmDialog confirm = new ConfirmDialog();
             confirm.setHeader(getMessage("import_user_dialog.rollback"));
-            confirm.setText(getMessage("import_user_dialog.rollback_confirm", importedDistinguishedNames.size()));
+            confirm.setText(getMessage("import_user_dialog.rollback_confirm", rollback.size()));
             confirm.setCancelable(true);
+            confirm.setCancelText(getMessage("common.cancel"));
             confirm.setConfirmText(getMessage("import_user_dialog.rollback"));
             confirm.addConfirmListener(event -> {
-                importedDistinguishedNames.reversed().forEach(usersService::delete);
-                importedDistinguishedNames.clear();
-                rollbackButton.setEnabled(false);
-                Notification.show(getMessage("import_user_dialog.rollback_done"));
+                rollback.rollback(name -> {
+                    var current = usersService.getByCN(name);
+                    return current == null ? null : new ImportRollback.Identity(
+                            current.getDistinguishedName(), current.getObjectGUID());
+                }, usersService::delete);
+                previewGrid.getDataProvider().refreshAll();
+                rollbackButton.setEnabled(rollback.size() > 0);
+                Notification.show(rollback.size() == 0 ? getMessage("import_user_dialog.rollback_done")
+                        : getMessage("directory_import.rollback_pending", rollback.size()));
                 onSearch.run();
             });
             confirm.open();
@@ -223,7 +226,7 @@ public class ImportUserDialog extends Dialog {
     private String validate(CSVRecord record) {
         String[] required = {"displayName", "firstName", "lastName", "accountName", "password"};
         for (String column : required) {
-            if (!hasValue(record, column)) return "Missing or empty column: " + column;
+            if (!hasValue(record, column)) return getMessage("directory_import.missing", column);
         }
         return null;
     }

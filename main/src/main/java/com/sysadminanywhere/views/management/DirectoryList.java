@@ -36,6 +36,30 @@ public final class DirectoryList extends VerticalLayout {
         setSizeFull();
     }
 
+    public static void enableKeyboardOpen(Grid<?> grid) {
+        // Reuse item-click routing. Leave editors and header shortcuts to Grid.
+        grid.getElement().executeJs("""
+                const handleKey = event => {
+                    const space = event.key === ' ';
+                    if ((!space && event.key !== 'Enter') || event.isComposing ||
+                        event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
+                    const cell = event.composedPath()[0];
+                    if (!cell.matches?.('td[part~="body-cell"]')) return;
+                    // Grid synthesizes an item click on Space keyup. Only toggle the row checkbox.
+                    event.preventDefault();
+                    event.stopPropagation();
+                    if (event.type !== 'keydown' || event.repeat) return;
+                    const cells = cell.parentElement.cells;
+                    const content = cells[0].querySelector('slot')?.assignedElements()[0];
+                    const checkbox = content?.querySelector('vaadin-checkbox');
+                    if (space) checkbox?.click();
+                    else cells[checkbox ? 1 : 0]?.click();
+                };
+                this.addEventListener('keydown', handleKey, true);
+                this.addEventListener('keyup', handleKey, true);
+                """);
+    }
+
     public static <T> Grid.Column<T> configureGrid(Grid<T> grid, boolean groups, String header, Function<T, String> name,
                                          Function<T, Boolean> disabled) {
         grid.addThemeVariants(GridVariant.LUMO_ROW_STRIPES, GridVariant.LUMO_NO_BORDER);
@@ -85,6 +109,10 @@ public final class DirectoryList extends VerticalLayout {
 
         void addAction(Component action) {
             actions.add(action);
+        }
+
+        public void enableFieldSearch() {
+            searchButton.addClickShortcut(Key.ENTER).listenOn(cn);
         }
 
         void enableEnterSearch() {

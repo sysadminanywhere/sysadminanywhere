@@ -71,7 +71,7 @@ public class GroupsView extends Div implements MenuControl, HasDynamicTitle, Bef
         }
         catalog = null;
         filters = new Filters(() -> refreshGrid(), groupsService, messageSource, localeService);
-        directoryError.setText(getMessage("directory.unavailable"));
+        filters.enableFieldSearch();
         directoryError.addClassName("directory-load-error");
         directoryError.setVisible(false);
         add(new DirectoryList(getMessage("common.filters"), filters, directoryError, createGrid()));
@@ -110,6 +110,7 @@ public class GroupsView extends Div implements MenuControl, HasDynamicTitle, Bef
     public MenuBar getMenu() {
         if (catalog != null) return catalog.menu();
         MenuBar menuBar = new MenuBar();
+        menuBar.setI18n(new MenuBar.MenuBarI18n().setMoreOptions(getMessage("common.more_options")));
 
         MenuHelper.createIconItem(menuBar,"/icons/refresh.svg", getMessage("common.refresh"), menuItemClickEvent -> {
             refreshGrid();
@@ -207,6 +208,7 @@ public class GroupsView extends Div implements MenuControl, HasDynamicTitle, Bef
     private Component createGrid() {
         grid = new Grid<>(GroupEntry.class, false);
         DirectoryList.configureSelection(grid);
+        DirectoryList.enableKeyboardOpen(grid);
         DirectoryList.configureGrid(grid, true, getMessage("common.cn"), GroupEntry::getCn, group -> false);
         grid.addColumn("description").setHeader(getMessage("common.description")).setAutoWidth(true);
 
@@ -226,12 +228,16 @@ public class GroupsView extends Div implements MenuControl, HasDynamicTitle, Bef
                 var page = browsing.activeDirectory().groups(
                         PageRequest.of(query.getPage(), query.getPageSize(), VaadinSpringDataHelpers.toSpringDataSort(query)),
                         appliedFilter);
-                directoryError.setVisible(false);
                 var rows = page.getContent();
+                directoryError.getElement().setAttribute("role", "status");
+                directoryError.setText(getMessage("catalog.no_results"));
+                directoryError.setVisible(query.getOffset() == 0 && rows.isEmpty());
                 for (int i = 0; i < rows.size(); i++) positions.put(rows.get(i), query.getOffset() + i);
                 return rows.stream();
             } catch (RuntimeException exception) {
-            org.slf4j.LoggerFactory.getLogger(getClass()).warn("Directory load failed", exception);
+                org.slf4j.LoggerFactory.getLogger(getClass()).warn("Directory load failed", exception);
+                directoryError.getElement().setAttribute("role", "alert");
+                directoryError.setText(getMessage(DirectoryBrowseService.directoryErrorKey(exception, "directory.unavailable")));
                 directoryError.setVisible(true);
                 return java.util.stream.Stream.empty();
             }

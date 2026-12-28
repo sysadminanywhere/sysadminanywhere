@@ -132,19 +132,7 @@ public class UsersController {
         try {
             validateAddUserDto(addUser);
 
-            UserEntry result = usersService.add(
-                    addUser.getDistinguishedName(),
-                    addUser.getCn(),
-                    addUser.getDisplayName(),
-                    addUser.getFirstName(),
-                    addUser.getLastName(),
-                    addUser.getInitials(),
-                    addUser.getPassword(),
-                    addUser.isCannotChangePassword(),
-                    addUser.isPasswordNeverExpires(),
-                    addUser.isAccountDisabled(),
-                    addUser.isMustChangePassword()
-            );
+            UserEntry result = usersService.add(addUser);
 
             log.info("User created: {}", addUser.getCn());
             return ResponseEntity.status(HttpStatus.CREATED).body(result);
@@ -153,6 +141,8 @@ public class UsersController {
             log.warn("Invalid user data: {}", e.getMessage());
             return ResponseEntity.badRequest().build();
 
+        } catch (org.springframework.web.server.ResponseStatusException e) {
+            return ResponseEntity.status(e.getStatusCode()).build();
         } catch (Exception e) {
             log.error("Error creating user", e);
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).build();

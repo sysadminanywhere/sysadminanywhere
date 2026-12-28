@@ -1,5 +1,6 @@
 package com.sysadminanywhere.views.management.users;
 
+import com.sysadminanywhere.views.management.DirectoryEditor;
 import com.sysadminanywhere.common.directory.model.UserEntry;
 import com.sysadminanywhere.control.ContainerField;
 import com.sysadminanywhere.model.DisplayNamePattern;
@@ -137,6 +138,7 @@ public class AddUserDialog extends Dialog {
 
         com.vaadin.flow.component.html.Span saveError = new com.vaadin.flow.component.html.Span();
         saveError.addClassName("dialog-save-error");
+        saveError.getElement().setAttribute("role", "alert");
         saveError.setVisible(false);
         add(saveError);
 
@@ -163,7 +165,7 @@ public class AddUserDialog extends Dialog {
                 Notification notification = Notification.show(getMessage("add_user_dialog.user_added"));
                 notification.addThemeVariants(NotificationVariant.LUMO_SUCCESS);
             } catch (Exception ex) {
-                saveError.setText(ex.getMessage() == null ? getMessage("common.error") : ex.getMessage());
+                saveError.setText(DirectoryEditor.saveErrorMessage(ex, this::getMessage));
                 saveError.setVisible(true);
                 return;
             }

@@ -7,6 +7,9 @@ import com.sysadminanywhere.security.UiAuthorization;
 import com.sysadminanywhere.domain.MenuHelper;
 import com.sysadminanywhere.common.directory.model.GroupEntry;
 import com.sysadminanywhere.service.GroupsService;
+import com.sysadminanywhere.service.DirectoryBrowseService;
+import com.vaadin.flow.component.html.Span;
+import org.springframework.web.client.RestClientException;
 import com.sysadminanywhere.service.LocaleService;
 import org.springframework.context.MessageSource;
 import com.vaadin.flow.component.card.Card;
@@ -78,8 +81,14 @@ public class GroupDetailsView extends Div implements BeforeEnterObserver, MenuCo
         return messageSource.getMessage(key, null, localeService.getCurrentLocale());
     }
 
+    private final VerticalLayout verticalLayout = new VerticalLayout();
+    private final Span loadError = new Span();
+    private final MenuBar menuBar = new MenuBar();
+
     private void updateView() {
-        if (id != null) {
+        if (id == null) return;
+        String error = null;
+        try {
             group = groupsService.getByCN(id);
 
             if (group != null) {
@@ -90,8 +99,17 @@ public class GroupDetailsView extends Div implements BeforeEnterObserver, MenuCo
 
                 memberOf.update(groupsService.getLdapService(), id);
                 members.update(group.getCn(), group.getMembers());
+            } else {
+                error = "catalog.missing";
             }
+        } catch (RestClientException exception) {
+            group = null;
+            error = DirectoryBrowseService.directoryErrorKey(exception, "directory.unavailable");
         }
+        verticalLayout.setVisible(error == null);
+        loadError.setVisible(error != null);
+        if (error != null) loadError.setText(getMessage(error));
+        getMenu();
     }
 
     public GroupDetailsView(GroupsService groupsService, MessageSource messageSource, LocaleService localeService) {
@@ -104,7 +122,9 @@ public class GroupDetailsView extends Div implements BeforeEnterObserver, MenuCo
 
         addClassName("users-view");
 
-        VerticalLayout verticalLayout = new VerticalLayout();
+        loadError.getElement().setAttribute("role", "alert");
+        loadError.addClassName("directory-load-error");
+        loadError.setVisible(false);
         verticalLayout.setWidthFull();
 
         lblName.setText(getMessage("common.name"));
@@ -113,7 +133,7 @@ public class GroupDetailsView extends Div implements BeforeEnterObserver, MenuCo
         lblDescription.setText(getMessage("common.description"));
         lblDescription.setWidth("100%");
 
-        add(verticalLayout);
+        add(loadError, verticalLayout);
 
         VerticalLayout verticalLayout2 = new VerticalLayout(lblName, lblDescription);
         verticalLayout2.setWidth("70%");
@@ -166,17 +186,15 @@ public class GroupDetailsView extends Div implements BeforeEnterObserver, MenuCo
 
     @Override
     public MenuBar getMenu() {
-        MenuBar menuBar = new MenuBar();
+        menuBar.removeAll();
+        menuBar.setI18n(new MenuBar.MenuBarI18n().setMoreOptions(getMessage("common.more_options")));
         menuBar.addItem(getMessage("groups_view.title"),
                 event -> getUI().ifPresent(ui -> ui.navigate(GroupsView.ROUTE, back)));
-        boolean admin = UiAuthorization.isAdmin();
+        boolean admin = UiAuthorization.isAdmin() && !loadError.isVisible();
         if (admin) {
             MenuHelper.createIconItem(menuBar, "/icons/pencil.svg", getMessage("common.edit"), event -> updateDialog().open());
         }
-        MenuHelper.createIconItem(menuBar, "/icons/refresh.svg", getMessage("common.refresh"), event -> {
-            updateView();
-            if (group == null) getUI().ifPresent(ui -> ui.navigate(GroupsView.ROUTE, back));
-        });
+        MenuHelper.createIconItem(menuBar, "/icons/refresh.svg", getMessage("common.refresh"), event -> updateView());
         if (!admin) return menuBar;
         MenuHelper.createIconItem(menuBar, "/icons/trash.svg", getMessage("group_details_view.delete"), event -> {
             deleteDialog().open();

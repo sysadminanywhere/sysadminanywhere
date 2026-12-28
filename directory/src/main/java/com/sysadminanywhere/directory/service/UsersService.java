@@ -2,6 +2,7 @@ package com.sysadminanywhere.directory.service;
 
 import com.sysadminanywhere.common.directory.model.UserAccountControls;
 import com.sysadminanywhere.common.directory.model.UserEntry;
+import com.sysadminanywhere.common.directory.dto.AddUserDto;
 import com.sysadminanywhere.common.directory.dto.BulkOperationResult;
 import com.sysadminanywhere.common.directory.dto.OrganizationEmployee;
 import lombok.Getter;
@@ -98,52 +99,42 @@ public class UsersService {
         }
     }
 
-    /**
-     * Создание нового пользователя
-     */
+    private static void addOptional(Entry entry, String attribute, String value) throws LdapException {
+        if (value != null && !value.isBlank()) entry.add(attribute, value);
+    }
+
     @SneakyThrows
-    public UserEntry add(String distinguishedName,
-                         String cn,
-                         String displayName,
-                         String firstName,
-                         String lastName,
-                         String initials,
-                         String password,
-                         boolean isCannotChangePassword,
-                         boolean isPasswordNeverExpires,
-                         boolean isAccountDisabled,
-                         boolean isMustChangePassword) {
-
+    public UserEntry add(AddUserDto user) {
+        String cn = user.getCn();
+        String account = user.getSamAccountName();
+        if (account == null || account.isBlank()) account = cn;
+        String parent = user.getDistinguishedName();
+        if (parent == null || parent.isEmpty()) parent = ldapService.getUsersContainer();
+        String dn = "cn=" + javax.naming.ldap.Rdn.escapeValue(cn) + "," + parent;
         try {
-            String dn;
-
-            if (distinguishedName == null || distinguishedName.isEmpty()) {
-                dn = "cn=" + cn + "," + ldapService.getUsersContainer();
-            } else {
-                dn = "cn=" + cn + "," + distinguishedName;
-            }
-
             Entry entry = new DefaultEntry(
                     dn,
-                    "displayName", displayName,
-                    "givenName", firstName,
-                    "sn", lastName,
-                    "sAMAccountName", cn,
-                    "userPrincipalName", cn + "@" + ldapService.getDomainName(),
+                    "displayName", user.getDisplayName(),
+                    "givenName", user.getFirstName(),
+                    "sn", user.getLastName(),
+                    "sAMAccountName", account,
+                    "userPrincipalName", account + "@" + ldapService.getDomainName(),
                     "objectClass:user",
                     "objectClass:person",
                     "cn", cn
             );
-            entry.add("unicodePwd", encodeAdPassword(password));
+            entry.add("unicodePwd", encodeAdPassword(user.getPassword()));
+            addOptional(entry, "initials", user.getInitials());
+            addOptional(entry, "company", user.getCompany());
+            addOptional(entry, "department", user.getDepartment());
+            addOptional(entry, "title", user.getTitle());
+            addOptional(entry, "description", user.getDescription());
 
             ldapService.add(entry);
-
-            UserEntry newUser = getByCN(cn);
-
-            changeUserAccountControl(newUser, isCannotChangePassword, isPasswordNeverExpires, isAccountDisabled, isMustChangePassword);
-
-            if (initials != null && !initials.isEmpty())
-                ldapService.updateProperty(newUser.getDistinguishedName(), "initials", initials);
+            UserEntry newUser = resolveService.getADValue(ldapService.requireEntry(entry.getDn()));
+            newUser.setUserAccountControl(newUser.getUserAccountControl() & ~UserAccountControls.PASSWD_NOTREQD.getValue());
+            changeUserAccountControl(newUser, user.isCannotChangePassword(), user.isPasswordNeverExpires(),
+                    user.isAccountDisabled(), user.isMustChangePassword());
 
             log.info("User created: {}", cn);
             return newUser;

@@ -12,6 +12,7 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.security.oauth2.core.OAuth2AuthorizationException;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.HttpClientErrorException;
+import org.springframework.web.client.ResourceAccessException;
 
 import java.net.URI;
 import java.util.List;
@@ -66,6 +67,27 @@ public class DirectoryBrowseService {
         String errorKey(RuntimeException exception);
     }
 
+    public static String directoryErrorKey(RuntimeException exception, String fallback) {
+        if (exception instanceof ResourceAccessException) return "catalog.connection_lost";
+        if (exception instanceof HttpClientErrorException error) {
+            return switch (error.getStatusCode().value()) {
+                case 401 -> "catalog.session_expired";
+                case 403 -> "catalog.access_denied";
+                case 404 -> "catalog.missing";
+                case 429 -> "catalog.throttled";
+                default -> fallback;
+            };
+        }
+        return fallback;
+    }
+
+    public static String writeErrorKey(Exception exception, String fallback) {
+        // A dropped response does not imply that the server rolled back a write.
+        if (exception instanceof ResourceAccessException) return "catalog.write_unconfirmed";
+        if (exception instanceof HttpClientErrorException error) return directoryErrorKey(error, fallback);
+        return fallback;
+    }
+
     public record LdapCatalog(LdapCatalogClient client, String provider) implements CatalogAdapter {
         @Override
         public Map<String, List<String>> details(boolean group, String id) {
@@ -88,11 +110,7 @@ public class DirectoryBrowseService {
 
         @Override
         public String errorKey(RuntimeException exception) {
-            if (exception instanceof HttpClientErrorException.NotFound) return "catalog.missing";
-            if (exception instanceof HttpClientErrorException.Unauthorized) return "catalog.session_expired";
-            if (exception instanceof HttpClientErrorException.Forbidden) return "catalog.access_denied";
-            if (exception instanceof HttpClientErrorException.TooManyRequests) return "catalog.throttled";
-            return provider + ".read_error";
+            return directoryErrorKey(exception, provider + ".read_error");
         }
     }
 

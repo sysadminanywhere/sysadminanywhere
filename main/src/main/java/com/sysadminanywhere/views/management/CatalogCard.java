@@ -49,6 +49,9 @@ final class CatalogCard extends VerticalLayout {
         this.id = id;
         this.back = back;
         this.labels = labels;
+        if (adapter instanceof LdapCatalog) {
+            menu.setI18n(new MenuBar.MenuBarI18n().setMoreOptions(text("common.more_options")));
+        }
         setWidthFull();
         getStyle().set("overflow", "auto");
         error.getElement().setAttribute("role", "alert");

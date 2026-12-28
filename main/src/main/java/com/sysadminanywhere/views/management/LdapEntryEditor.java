@@ -1,5 +1,6 @@
 package com.sysadminanywhere.views.management;
 
+import com.sysadminanywhere.service.DirectoryBrowseService;
 import com.sysadminanywhere.common.directory.dto.FreeIpaGroupSettings;
 import com.sysadminanywhere.common.directory.dto.OpenLdapDescriptionDto;
 import com.sysadminanywhere.common.directory.dto.OpenLdapUserDto;
@@ -167,7 +168,7 @@ final class LdapEntryEditor {
                     default -> catalog.provider() + ".write_error";
                 };
             } catch (RestClientException ex) {
-                key = catalog.provider() + ".write_error";
+                key = DirectoryBrowseService.writeErrorKey(ex, catalog.provider() + ".write_error");
             }
             if (key == null) refresh.run();
             else if (!key.isEmpty()) {

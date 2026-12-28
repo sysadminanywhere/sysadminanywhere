@@ -94,7 +94,7 @@ public class UsersView extends Div implements MenuControl, HasDynamicTitle, Befo
         }
         catalog = null;
         filters = new Filters(() -> refreshGrid(), usersService, authenticatedUser, settingsService, messageSource, localeService);
-        directoryError.setText(getMessage("directory.unavailable"));
+        filters.enableFieldSearch();
         directoryError.addClassName("directory-load-error");
         directoryError.setVisible(false);
         add(new DirectoryList(getMessage("common.filters"), filters, directoryError, createGrid()));
@@ -133,6 +133,7 @@ public class UsersView extends Div implements MenuControl, HasDynamicTitle, Befo
     public MenuBar getMenu() {
         if (catalog != null) return catalog.menu();
         MenuBar menuBar = new MenuBar();
+        menuBar.setI18n(new MenuBar.MenuBarI18n().setMoreOptions(getMessage("common.more_options")));
 
         MenuHelper.createIconItem(menuBar, "/icons/refresh.svg", getMessage("common.refresh"), menuItemClickEvent -> {
             refreshGrid();
@@ -147,8 +148,7 @@ public class UsersView extends Div implements MenuControl, HasDynamicTitle, Befo
             importDialog(this::refreshGrid).open();
         });
 
-        MenuItem actions = menuBar.addItem("⋯");
-        actions.getElement().setAttribute("aria-label", getMessage("common.actions"));
+        MenuItem actions = menuBar.addItem(getMessage("common.actions"));
         actions.getSubMenu().addItem(getMessage("users_view.bulk_enable"), event -> confirmBulkAccountState(false));
         actions.getSubMenu().addItem(getMessage("users_view.bulk_disable"), event -> confirmBulkAccountState(true));
         actions.getSubMenu().addItem(getMessage("bulk.add_to_group"), event -> confirmBulkGroupMembership(false));
@@ -242,6 +242,7 @@ public class UsersView extends Div implements MenuControl, HasDynamicTitle, Befo
     private Component createGrid() {
         grid = new Grid<>(UserEntry.class, false);
         DirectoryList.configureSelection(grid);
+        DirectoryList.enableKeyboardOpen(grid);
         DirectoryList.configureGrid(grid, false, getMessage("common.cn"), UserEntry::getCn, UserEntry::isDisabled);
         grid.addColumn("description").setHeader(getMessage("common.description")).setAutoWidth(true);
 
@@ -261,12 +262,16 @@ public class UsersView extends Div implements MenuControl, HasDynamicTitle, Befo
                 var page = browsing.activeDirectory().users(
                         PageRequest.of(query.getPage(), query.getPageSize(), VaadinSpringDataHelpers.toSpringDataSort(query)),
                         appliedFilter);
-                directoryError.setVisible(false);
                 var rows = page.getContent();
+                directoryError.getElement().setAttribute("role", "status");
+                directoryError.setText(getMessage("catalog.no_results"));
+                directoryError.setVisible(query.getOffset() == 0 && rows.isEmpty());
                 for (int i = 0; i < rows.size(); i++) positions.put(rows.get(i), query.getOffset() + i);
                 return rows.stream();
             } catch (RuntimeException exception) {
-            org.slf4j.LoggerFactory.getLogger(getClass()).warn("Directory load failed", exception);
+                org.slf4j.LoggerFactory.getLogger(getClass()).warn("Directory load failed", exception);
+                directoryError.getElement().setAttribute("role", "alert");
+                directoryError.setText(getMessage(DirectoryBrowseService.directoryErrorKey(exception, "directory.unavailable")));
                 directoryError.setVisible(true);
                 return java.util.stream.Stream.empty();
             }

@@ -52,7 +52,7 @@ public class UpdateGroupDialog extends Dialog {
                 Notification notification = Notification.show(getMessage("update_group_dialog.group_updated"));
                 notification.addThemeVariants(NotificationVariant.LUMO_SUCCESS);
             } catch (Exception ex) {
-                saveError.setText(ex.getMessage() == null ? getMessage("common.error") : ex.getMessage());
+                saveError.setText(DirectoryEditor.saveErrorMessage(ex, this::getMessage));
                 saveError.setVisible(true);
                 return;
             }

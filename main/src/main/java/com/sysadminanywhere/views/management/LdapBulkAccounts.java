@@ -3,7 +3,6 @@ package com.sysadminanywhere.views.management;
 import com.sysadminanywhere.client.directory.LdapCatalogClient;
 import com.sysadminanywhere.common.directory.dto.DirectorySearchResult.Entry;
 import com.vaadin.flow.component.button.Button;
-import com.vaadin.flow.component.confirmdialog.ConfirmDialog;
 import com.vaadin.flow.component.dialog.Dialog;
 import com.vaadin.flow.component.grid.Grid;
 import com.vaadin.flow.component.html.Paragraph;
@@ -44,7 +43,7 @@ final class LdapBulkAccounts {
     }
 
     void addTo(MenuBar menu) {
-        var actions = menu.addItem("⋯").getSubMenu();
+        var actions = menu.addItem(labels.text("common.actions")).getSubMenu();
         if ("freeipa".equals(provider)) {
             actions.addItem(labels.text("users_view.bulk_enable"), event -> changeState(false));
             actions.addItem(labels.text("users_view.bulk_disable"), event -> changeState(true));
@@ -91,13 +90,13 @@ final class LdapBulkAccounts {
     }
 
     private void confirm(String action, List<String> names, Consumer<String> operation) {
-        var dialog = new ConfirmDialog();
-        dialog.setHeader(action);
-        dialog.setText(labels.text("bulk.preview", String.join(", ", names)));
-        dialog.setCancelable(true);
-        dialog.setCancelText(labels.text("common.cancel"));
-        dialog.setConfirmText(labels.text("common.yes"));
-        dialog.addConfirmListener(event -> {
+        var dialog = new Dialog();
+        dialog.setHeaderTitle(action);
+        dialog.add(new Paragraph(labels.text("bulk.preview", String.join(", ", names))));
+        var cancel = new Button(labels.text("common.cancel"), event -> dialog.close());
+        cancel.setAutofocus(true);
+        var confirm = new Button(labels.text("common.yes"), event -> {
+            dialog.close();
             var results = apply(provider, names, operation);
             refresh.run();
             var report = new Dialog();
@@ -113,6 +112,7 @@ final class LdapBulkAccounts {
             report.getFooter().add(new Button(labels.text("common.close"), e -> report.close()));
             report.open();
         });
+        dialog.getFooter().add(cancel, confirm);
         dialog.open();
     }
 

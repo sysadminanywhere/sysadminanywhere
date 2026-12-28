@@ -1201,13 +1201,21 @@ public class LdapService {
     @SneakyThrows
     public void add(Entry entry) {
         Entry after = entry.clone();
-        executeAsUser(conn -> {
+        var response = executeAsUser(conn -> {
             AddRequest addRequest = new AddRequestImpl();
             addRequest.setEntry(entry);
             addRequest.addControl(new ManageDsaITImpl());
-            conn.add(addRequest);
-            return null;
+            return conn.add(addRequest);
         });
+        if (response == null || response.getLdapResult() == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Directory did not confirm creation");
+        }
+        switch (response.getLdapResult().getResultCode()) {
+            case SUCCESS -> { }
+            case ENTRY_ALREADY_EXISTS -> throw new ResponseStatusException(HttpStatus.CONFLICT, "Entry already exists");
+            case INSUFFICIENT_ACCESS_RIGHTS -> throw new ResponseStatusException(HttpStatus.FORBIDDEN, "AD denied creation");
+            default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "AD rejected creation");
+        }
         changeJournalService.record("Created", null, after, entry.getDn().getName());
     }
 
@@ -1288,6 +1296,11 @@ public class LdapService {
         String dn = before.getDn().getName();
         changeJournalService.record("Changed", before, readEntry(dn), dn);
         return true;
+    }
+
+    Entry requireEntry(Dn dn) {
+        return search(dn, "(objectClass=*)", SearchScope.OBJECT).stream()
+                .findFirst().orElseThrow(() -> new IllegalStateException("Created entry is not readable"));
     }
 
     private Entry readEntry(String dn) {
