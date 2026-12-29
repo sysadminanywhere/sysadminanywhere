@@ -36,6 +36,7 @@ import com.vaadin.flow.router.HasDynamicTitle;
 import com.vaadin.flow.router.Route;
 import com.vaadin.flow.router.QueryParameters;
 import com.sysadminanywhere.views.management.DirectoryReturn;
+import com.sysadminanywhere.views.management.DirectoryList;
 import jakarta.annotation.security.RolesAllowed;
 
 @RolesAllowed({"ADMIN", "READER"})
@@ -91,15 +92,16 @@ public class GroupDetailsView extends Div implements BeforeEnterObserver, MenuCo
         try {
             group = groupsService.getByCN(id);
 
-            if (group != null) {
+            if (group != null && group.getCn() != null && !group.getCn().isBlank()) {
                 binder.readBean(group);
 
                 lblName.setText(group.getCn());
-                lblDescription.setText(group.getDescription());
+                lblDescription.setText(DirectoryList.valueOrUnknown(group.getDescription(), getMessage("catalog.unknown")));
 
                 memberOf.update(groupsService.getLdapService(), id);
                 members.update(group.getCn(), group.getMembers());
             } else {
+                group = null;
                 error = "catalog.missing";
             }
         } catch (RestClientException exception) {

@@ -1,7 +1,7 @@
 package com.sysadminanywhere.views.domain;
 
 import com.sysadminanywhere.common.directory.dto.ChangeJournalDto;
-import com.sysadminanywhere.service.LdapService;
+import com.sysadminanywhere.service.DirectoryBrowseService;
 import com.sysadminanywhere.service.LocaleService;
 import com.vaadin.flow.component.Component;
 import com.vaadin.flow.component.Text;
@@ -35,23 +35,25 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+@Route("management/change-history")
 @RolesAllowed({"ADMIN", "READER"})
 public class ChangeHistoryView extends Div implements HasDynamicTitle {
 
-    private final LdapService ldapService;
+    private final DirectoryBrowseService browse;
     private final MessageSource messageSource;
     private final LocaleService localeService;
     private final Filters filters;
     private Grid<ChangeJournalDto> grid;
+    private final Span status = new Span();
 
-    public ChangeHistoryView(LdapService ldapService, MessageSource messageSource, LocaleService localeService) {
-        this.ldapService = ldapService;
+    public ChangeHistoryView(DirectoryBrowseService browse, MessageSource messageSource, LocaleService localeService) {
+        this.browse = browse;
         this.messageSource = messageSource;
         this.localeService = localeService;
         setSizeFull();
         addClassName("gridwith-filters-view");
         filters = new Filters(this::refreshGrid);
-        VerticalLayout layout = new VerticalLayout(createMobileFilters(), filters, createGrid());
+        VerticalLayout layout = new VerticalLayout(createMobileFilters(), filters, status, createGrid());
         layout.setSizeFull();
         add(layout);
     }
@@ -158,18 +160,27 @@ public class ChangeHistoryView extends Div implements HasDynamicTitle {
         grid.addColumn("actor").setHeader(message("change_history_view.actor")).setAutoWidth(true);
         grid.addColumn("changedAt").setHeader(message("change_history_view.changed")).setAutoWidth(true);
         grid.addItemClickListener(event -> showDetails(event.getItem()));
-        try {
-            grid.setItems(ldapService.getChangeHistory(filters.values()));
-        } catch (Exception exception) {
-            Notification.show(exception.getMessage());
-        }
+        refreshGrid();
         grid.addThemeVariants(GridVariant.LUMO_NO_BORDER);
         grid.addClassNames(LumoUtility.Border.TOP, LumoUtility.BorderColor.CONTRAST_10);
         return grid;
     }
 
     private void refreshGrid() {
-        grid.setItems(ldapService.getChangeHistory(filters.values()));
+        try {
+            if (!(browse.catalog() instanceof DirectoryBrowseService.LdapCatalog ldap)) return;
+            var rows = ldap.client().changes(ldap.provider(), filters.values());
+            grid.setItems(rows);
+            boolean partial = rows.stream().anyMatch(item -> item.getChangedAt() == null || item.getActor() == null);
+            status.setText(partial ? message("catalog.partial_fields") : rows.isEmpty() ? message("catalog.no_results") : "");
+            status.getElement().setAttribute("role", "status");
+        } catch (RuntimeException error) {
+            grid.setItems();
+            status.setText(message(com.sysadminanywhere.service.DirectoryBrowseService.directoryErrorKey(
+                    error, "directory.unavailable")));
+            status.getElement().setAttribute("role", "alert");
+        }
+        status.setVisible(!status.getText().isEmpty());
     }
 
     private void showDetails(ChangeJournalDto item) {

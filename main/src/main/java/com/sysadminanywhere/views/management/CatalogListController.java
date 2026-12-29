@@ -23,6 +23,13 @@ import org.springframework.security.oauth2.core.OAuth2AuthorizationException;
 import org.springframework.web.client.RestClientException;
 
 import java.util.Map;
+import java.util.List;
+import java.util.Objects;
+import java.io.ByteArrayInputStream;
+import java.nio.charset.StandardCharsets;
+import com.vaadin.flow.component.html.Anchor;
+import com.vaadin.flow.server.StreamResource;
+import com.sysadminanywhere.service.ReportQueryService;
 import java.util.Comparator;
 import com.sysadminanywhere.service.DirectoryBrowseService.CatalogPage;
 import java.net.URI;
@@ -35,6 +42,7 @@ public final class CatalogListController {
     private final LocaleService locale;
     private final TextField search;
     private final DirectoryList list;
+    private final Anchor export = new Anchor();
     private final Span status = new Span();
     private final LdapDirectoryActions actions;
     private CatalogCard card;
@@ -81,6 +89,13 @@ public final class CatalogListController {
         nextPage = new Button(text("catalog.next_page"), event -> load(pages.next()));
         nextPage.setVisible(false);
         filters.addAction(nextPage);
+        if (!entra) {
+            export.addAttachListener(event -> updateExport());
+            export.setText(text("report_parameters.csv"));
+            export.getElement().setAttribute("download", true);
+            export.setVisible(false);
+            filters.addAction(export);
+        }
         entries.getElement().setAttribute("aria-label", text(groups ? "main_layout.groups" : "main_layout.users"));
         bulk = !groups && ldap != null && UiAuthorization.isAdmin()
                 ? new LdapBulkAccounts(entries, ldap.client(), ldap.provider(), this::text, this::search) : null;
@@ -88,15 +103,15 @@ public final class CatalogListController {
                 Entry::disabled);
         if (!entra) sortable(nameColumn, "name", Entry::name);
         if (!groups && !entra) {
-            sortable(entries.addColumn(Entry::displayName).setHeader(text("catalog.display_name")).setAutoWidth(true),
+            sortable(entries.addColumn(entry -> DirectoryList.valueOrUnknown(entry.displayName(), text("catalog.unknown"))).setHeader(text("catalog.display_name")).setAutoWidth(true),
                     "display", Entry::displayName);
         }
-        var detailColumn = entries.addColumn(Entry::detail).setHeader(text(groups ? "common.description"
+        var detailColumn = entries.addColumn(entry -> entra ? entry.detail() : DirectoryList.valueOrUnknown(entry.detail(), text("catalog.unknown"))).setHeader(text(groups ? "common.description"
                 : entra ? "entra.sign_in_name" : "catalog.email")).setAutoWidth(true);
         if (!entra) sortable(detailColumn, "detail", Entry::detail);
         if (!groups && ldap != null && ldap.provider().equals("freeipa")) {
             var stateColumn = entries.addColumn(entry -> text(stateKey(entry.disabled())))
-                    .setHeader(text("freeipa.account_status")).setAutoWidth(true);
+                    .setHeader(text("catalog.account_status")).setAutoWidth(true);
             sortable(stateColumn, "state", entry -> text(stateKey(entry.disabled())));
         }
         entries.setMinHeight("14rem");
@@ -182,6 +197,10 @@ public final class CatalogListController {
 
     private CatalogPage sortedSearch() {
         var result = adapter.search(groups, activeSearch, null);
+        var identified = DirectoryList.identified(result.entries(), Entry::name);
+        if (identified.size() != result.entries().size()) {
+            result = new CatalogPage(identified, result.next(), result.limitReached(), true);
+        }
         if (entries.getSortOrder().isEmpty()) return result;
         var order = entries.getSortOrder().getFirst();
         var comparator = order.getSorted().getComparator(order.getDirection());
@@ -198,7 +217,7 @@ public final class CatalogListController {
 
     static String stateKey(Boolean disabled) {
         if (disabled == null) return "catalog.unknown";
-        return disabled ? "freeipa.disabled" : "freeipa.enabled";
+        return disabled ? "catalog.disabled" : "catalog.enabled";
     }
 
     public boolean showingCard() {
@@ -276,6 +295,25 @@ public final class CatalogListController {
         load(page, null);
     }
 
+    private void updateExport() {
+        var data = searchSnapshot.exportable();
+        export.setVisible(data != null);
+        if (data == null) {
+            export.removeHref();
+            return;
+        }
+        var headers = groups ? List.of(text("common.cn"), text("common.description"))
+                : List.of(text("catalog.login"), text("catalog.display_name"), text("catalog.email"));
+        String csv = ReportQueryService.csv(headers, data.entries().stream().map(row -> groups
+                ? List.of(row.name(), Objects.toString(row.detail(), ""))
+                : List.of(row.name(), Objects.toString(row.displayName(), ""), Objects.toString(row.detail(), ""))));
+        byte[] bytes = csv.getBytes(StandardCharsets.UTF_8);
+        var file = new StreamResource(groups ? "groups.csv" : "users.csv", () -> new ByteArrayInputStream(bytes));
+        file.setContentType("text/csv; charset=UTF-8");
+        file.setCacheTime(0);
+        export.setHref(file);
+    }
+
     private void load(URI page, DirectoryReturn state) {
         try {
             var result = adapter instanceof LdapCatalog
@@ -291,6 +329,7 @@ public final class CatalogListController {
             }
             entries.deselectAll();
             entries.setItems(result.entries());
+            if (export.isAttached() && page == null) updateExport();
             if (state != null) {
                 var rows = entries.getListDataView().getItems().toList();
                 var selected = rows.stream().filter(row -> row.name().equals(state.name())).findFirst();
@@ -301,20 +340,21 @@ public final class CatalogListController {
             pages.loaded(page, result.next());
             previousPage.setVisible(pages.hasPrevious());
             nextPage.setVisible(pages.next() != null);
-            String warning = result.limitReached() ? text("catalog.limit") : "";
-            if (result.omittedIdentifiers()) {
-                warning = (warning + " " + text("catalog.omitted_identifiers")).strip();
-            }
-            status.setText(warning.isEmpty() && result.entries().isEmpty() ? text("catalog.no_results") : warning);
+            DirectoryList.feedback(status, DirectoryList.resultMessage(result.entries().isEmpty(), false,
+                    result.limitReached(), result.omittedIdentifiers(), this::text), false);
         } catch (RestClientException | OAuth2AuthorizationException exception) {
             if (page == null) {
                 entries.deselectAll();
                 entries.setItems();
+                if (adapter instanceof LdapCatalog) {
+                    searchSnapshot.clear();
+                    if (export.isAttached()) updateExport();
+                }
                 pages.loaded(null, null);
                 previousPage.setVisible(false);
                 nextPage.setVisible(false);
             }
-            status.setText(text(adapter.errorKey(exception)));
+            DirectoryList.feedback(status, text(adapter.errorKey(exception)), true);
         }
     }
 
@@ -348,7 +388,8 @@ public final class CatalogListController {
             memberPages.loaded(page, result.next());
             previousMembers.setVisible(memberPages.hasPrevious());
             nextMembers.setVisible(memberPages.next() != null);
-            memberStatus.setText(result.entries().isEmpty() ? text("catalog.no_members") : "");
+            DirectoryList.feedback(memberStatus, DirectoryList.resultMessage(result.entries().isEmpty(), true,
+                    result.limitReached(), result.omittedIdentifiers(), this::text), false);
         } catch (RestClientException | OAuth2AuthorizationException exception) {
             if (page == null) {
                 members.deselectAll();
@@ -357,7 +398,7 @@ public final class CatalogListController {
                 previousMembers.setVisible(false);
                 nextMembers.setVisible(false);
             }
-            memberStatus.setText(text(adapter.errorKey(exception)));
+            DirectoryList.feedback(memberStatus, text(adapter.errorKey(exception)), true);
         }
     }
 }

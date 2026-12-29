@@ -11,6 +11,7 @@ import org.springframework.web.client.RestClientException;
 import com.sysadminanywhere.service.LocaleService;
 import com.sysadminanywhere.service.UsersService;
 import com.sysadminanywhere.views.management.DirectoryReturn;
+import com.sysadminanywhere.views.management.DirectoryList;
 import com.vaadin.flow.router.*;
 import org.springframework.context.MessageSource;
 import com.vaadin.flow.component.avatar.Avatar;
@@ -94,11 +95,11 @@ public class UserDetailsView extends Div implements BeforeEnterObserver, MenuCon
         try {
             user = usersService.getByCN(id);
 
-            if (user != null) {
+            if (user != null && user.getCn() != null && !user.getCn().isBlank()) {
                 binder.readBean(user);
 
                 lblName.setText(user.getCn());
-                lblDescription.setText(user.getDescription());
+                lblDescription.setText(DirectoryList.valueOrUnknown(user.getDescription(), getMessage("catalog.unknown")));
 
                 avatar.setName(user.getName());
                 avatar.setImageResource(null);
@@ -110,6 +111,7 @@ public class UserDetailsView extends Div implements BeforeEnterObserver, MenuCon
 
                 memberOf.update(usersService.getLdapService(), id);
             } else {
+                user = null;
                 error = "catalog.missing";
             }
         } catch (RestClientException exception) {

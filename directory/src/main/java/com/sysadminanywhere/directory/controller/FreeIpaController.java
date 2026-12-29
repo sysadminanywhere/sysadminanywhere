@@ -1,5 +1,6 @@
 package com.sysadminanywhere.directory.controller;
 
+import com.sysadminanywhere.directory.service.ChangeJournalService;
 import com.sysadminanywhere.common.directory.dto.FreeIpaSudoDto;
 import com.sysadminanywhere.directory.service.FreeIpaAdminService;
 import com.sysadminanywhere.common.directory.dto.FreeIpaPasswordPolicyDto;
@@ -24,9 +25,11 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/api/freeipa")
 public class FreeIpaController {
+    private final ChangeJournalService journal;
     private final FreeIpaAdminService admin;
 
-    public FreeIpaController(FreeIpaAdminService admin) {
+    public FreeIpaController(FreeIpaAdminService admin, ChangeJournalService journal) {
+        this.journal = journal;
         this.admin = admin;
     }
 
@@ -47,6 +50,7 @@ public class FreeIpaController {
     @PreAuthorize("hasRole('ADMIN')")
     public void createSudoRule(Authentication actor, @RequestParam String name, @RequestBody FreeIpaSudoDto.Settings settings) {
         admin.saveSudoRule(actor, name, settings, true);
+        journal.recordCatalog(name, "sudo", "createSudoRule");
     }
 
     @PutMapping("/sudo/rules")
@@ -54,6 +58,7 @@ public class FreeIpaController {
     @PreAuthorize("hasRole('ADMIN')")
     public void updateSudoRule(Authentication actor, @RequestParam String name, @RequestBody FreeIpaSudoDto.Settings settings) {
         admin.saveSudoRule(actor, name, settings, false);
+        journal.recordCatalog(name, "sudo", "updateSudoRule");
     }
 
     @DeleteMapping("/sudo/rules")
@@ -61,6 +66,7 @@ public class FreeIpaController {
     @PreAuthorize("hasRole('ADMIN')")
     public void deleteSudoRule(Authentication actor, @RequestParam String name) {
         admin.deleteSudoRule(actor, name);
+        journal.recordCatalog(name, "sudo", "deleteSudoRule");
     }
 
     @PutMapping("/sudo/rules/status")
@@ -68,6 +74,7 @@ public class FreeIpaController {
     @PreAuthorize("hasRole('ADMIN')")
     public void setSudoRuleEnabled(Authentication actor, @RequestParam String name, @RequestParam boolean enabled) {
         admin.setSudoRuleEnabled(actor, name, enabled);
+        journal.recordCatalog(name, "sudo", "setSudoRuleEnabled");
     }
 
     @PutMapping("/sudo/rules/options")
@@ -76,6 +83,7 @@ public class FreeIpaController {
     public void changeSudoOption(Authentication actor, @RequestParam String name, @RequestParam boolean add,
                                  @RequestBody SudoOption option) {
         admin.changeSudoOption(actor, name, option.value(), add);
+        journal.recordCatalog(name, "sudo", "changeSudoOption");
     }
 
     public record SudoOption(String value) {}
@@ -86,6 +94,7 @@ public class FreeIpaController {
     public void setSudoCategory(Authentication actor, @RequestParam String name,
                                 @RequestParam FreeIpaSudoDto.Category category, @RequestParam boolean all) {
         admin.setSudoCategory(actor, name, category, all);
+        journal.recordCatalog(name, "sudo", "setSudoCategory");
     }
 
     @GetMapping("/sudo/rules/members")
@@ -100,6 +109,7 @@ public class FreeIpaController {
     public void changeSudoMember(Authentication actor, @RequestParam String name, @RequestParam FreeIpaSudoDto.Member type,
                                  @RequestParam String value, @RequestParam boolean add) {
         admin.changeSudoMember(actor, name, type, value, add);
+        journal.recordCatalog(name, "sudo", "changeSudoMember");
     }
 
     @GetMapping("/sudo/catalog")
@@ -114,6 +124,7 @@ public class FreeIpaController {
     public void createSudoCatalogEntry(Authentication actor, @RequestParam FreeIpaSudoDto.Catalog catalog, @RequestParam String name,
                                      @RequestBody FreeIpaSudoDto.Description settings) {
         admin.saveSudoCatalogEntry(actor, catalog, name, settings, true);
+        journal.recordCatalog(name, "sudo", "createSudoCatalogEntry");
     }
 
     @PutMapping("/sudo/catalog")
@@ -122,6 +133,7 @@ public class FreeIpaController {
     public void updateSudoCatalogEntry(Authentication actor, @RequestParam FreeIpaSudoDto.Catalog catalog, @RequestParam String name,
                                      @RequestBody FreeIpaSudoDto.Description settings) {
         admin.saveSudoCatalogEntry(actor, catalog, name, settings, false);
+        journal.recordCatalog(name, "sudo", "updateSudoCatalogEntry");
     }
 
     @DeleteMapping("/sudo/catalog")
@@ -129,6 +141,7 @@ public class FreeIpaController {
     @PreAuthorize("hasRole('ADMIN')")
     public void deleteSudoCatalogEntry(Authentication actor, @RequestParam FreeIpaSudoDto.Catalog catalog, @RequestParam String name) {
         admin.deleteSudoCatalogEntry(actor, catalog, name);
+        journal.recordCatalog(name, "sudo", "deleteSudoCatalogEntry");
     }
 
     @GetMapping("/sudo/catalog/group-members")
@@ -142,6 +155,7 @@ public class FreeIpaController {
     @PreAuthorize("hasRole('ADMIN')")
     public void changeSudoCommandGroupMember(Authentication actor, @RequestParam String group, @RequestBody SudoCommandMembership request) {
         admin.changeSudoCommandGroupMember(actor, group, request.command(), request.add());
+        journal.recordCatalog(group, "sudo", "changeSudoCommandGroupMember");
     }
 
     public record SudoCommandMembership(String command, boolean add) {}
@@ -163,6 +177,7 @@ public class FreeIpaController {
     @PreAuthorize("hasRole('ADMIN')")
     public void createHbacRule(Authentication actor, @RequestParam String name, @RequestBody FreeIpaHbacDto.Settings settings) {
         admin.saveHbacRule(actor, name, settings, true);
+        journal.recordCatalog(name, "hbac", "createHbacRule");
     }
 
     @PutMapping("/hbac/rules")
@@ -170,6 +185,7 @@ public class FreeIpaController {
     @PreAuthorize("hasRole('ADMIN')")
     public void updateHbacRule(Authentication actor, @RequestParam String name, @RequestBody FreeIpaHbacDto.Settings settings) {
         admin.saveHbacRule(actor, name, settings, false);
+        journal.recordCatalog(name, "hbac", "updateHbacRule");
     }
 
     @DeleteMapping("/hbac/rules")
@@ -177,6 +193,7 @@ public class FreeIpaController {
     @PreAuthorize("hasRole('ADMIN')")
     public void deleteHbacRule(Authentication actor, @RequestParam String name) {
         admin.deleteHbacRule(actor, name);
+        journal.recordCatalog(name, "hbac", "deleteHbacRule");
     }
 
     @PutMapping("/hbac/rules/status")
@@ -184,6 +201,7 @@ public class FreeIpaController {
     @PreAuthorize("hasRole('ADMIN')")
     public void setHbacRuleEnabled(Authentication actor, @RequestParam String name, @RequestParam boolean enabled) {
         admin.setHbacRuleEnabled(actor, name, enabled);
+        journal.recordCatalog(name, "hbac", "setHbacRuleEnabled");
     }
 
     @PutMapping("/hbac/rules/category")
@@ -192,6 +210,7 @@ public class FreeIpaController {
     public void setHbacCategory(Authentication actor, @RequestParam String name,
                                 @RequestParam FreeIpaHbacDto.Category category, @RequestParam boolean all) {
         admin.setHbacCategory(actor, name, category, all);
+        journal.recordCatalog(name, "hbac", "setHbacCategory");
     }
 
     @GetMapping("/hbac/rules/members")
@@ -206,6 +225,7 @@ public class FreeIpaController {
     public void changeHbacMember(Authentication actor, @RequestParam String name, @RequestParam FreeIpaHbacDto.Member type,
                                  @RequestParam String value, @RequestParam boolean add) {
         admin.changeHbacMember(actor, name, type, value, add);
+        journal.recordCatalog(name, "hbac", "changeHbacMember");
     }
 
     @PostMapping("/hbac/test")
@@ -226,6 +246,7 @@ public class FreeIpaController {
     public void saveKerberosPolicy(Authentication actor, @RequestParam(required = false) String username,
                                    @RequestBody FreeIpaKerberosPolicyDto policy) {
         admin.saveKerberosPolicy(actor, username, policy);
+        journal.recordCatalog(username == null ? "global" : username, "kerberos-policy", "saveKerberosPolicy");
     }
 
     @DeleteMapping("/kerberos-policy/user")
@@ -233,6 +254,7 @@ public class FreeIpaController {
     @PreAuthorize("hasRole('ADMIN')")
     public void resetUserKerberosPolicy(Authentication actor, @RequestParam String username) {
         admin.resetUserKerberosPolicy(actor, username);
+        journal.recordCatalog(username, "kerberos-policy", "resetUserKerberosPolicy");
     }
 
     @GetMapping("/password-policies")
@@ -253,6 +275,7 @@ public class FreeIpaController {
     public void createPasswordPolicy(Authentication actor, @RequestParam String name,
                                      @RequestBody Map<String, Integer> settings) {
         admin.savePasswordPolicy(actor, name, settings, true);
+        journal.recordCatalog(name, "password-policies", "createPasswordPolicy");
     }
 
     @PutMapping("/password-policies")
@@ -261,6 +284,7 @@ public class FreeIpaController {
     public void updatePasswordPolicy(Authentication actor, @RequestParam String name,
                                      @RequestBody Map<String, Integer> settings) {
         admin.savePasswordPolicy(actor, name, settings, false);
+        journal.recordCatalog(name, "password-policies", "updatePasswordPolicy");
     }
 
     @DeleteMapping("/password-policies")
@@ -268,6 +292,7 @@ public class FreeIpaController {
     @PreAuthorize("hasRole('ADMIN')")
     public void deletePasswordPolicy(Authentication actor, @RequestParam String name) {
         admin.deletePasswordPolicy(actor, name);
+        journal.recordCatalog(name, "password-policies", "deletePasswordPolicy");
     }
 
     @PostMapping("/users")
@@ -275,6 +300,7 @@ public class FreeIpaController {
     @PreAuthorize("hasRole('ADMIN')")
     public void createUser(Authentication actor, @RequestParam String name, @RequestBody NewUser user) {
         admin.createUser(actor, name, user.firstName(), user.lastName());
+        journal.recordCatalog(name, "users", "createUser");
     }
 
     @PutMapping("/users/attributes")
@@ -283,6 +309,7 @@ public class FreeIpaController {
     public void updateUserAttributes(Authentication actor, @RequestParam String name,
                                      @RequestBody Map<String, String> attributes) {
         admin.updateUserAttributes(actor, name, attributes);
+        journal.recordCatalog(name, "users", "updateUserAttributes");
     }
 
     @PutMapping("/users/email")
@@ -290,6 +317,7 @@ public class FreeIpaController {
     @PreAuthorize("hasRole('ADMIN')")
     public void updateEmail(Authentication actor, @RequestParam String name, @RequestBody Email request) {
         admin.updateEmail(actor, name, request.email());
+        journal.recordCatalog(name, "users", "updateEmail");
     }
 
     @PutMapping("/users/password")
@@ -297,6 +325,7 @@ public class FreeIpaController {
     @PreAuthorize("hasRole('ADMIN')")
     public void resetPassword(Authentication actor, @RequestParam String name, @RequestBody Password request) {
         admin.resetPassword(actor, name, request.password());
+        journal.recordCatalog(name, "users", "resetPassword");
     }
 
     @PutMapping("/users/preserve")
@@ -304,6 +333,7 @@ public class FreeIpaController {
     @PreAuthorize("hasRole('ADMIN')")
     public void preserveUser(Authentication actor, @RequestParam String name) {
         admin.preserveUser(actor, name);
+        journal.recordCatalog(name, "users", "preserveUser");
     }
 
     @PutMapping("/users/restore")
@@ -311,6 +341,7 @@ public class FreeIpaController {
     @PreAuthorize("hasRole('ADMIN')")
     public void restoreUser(Authentication actor, @RequestParam String name) {
         admin.restoreUser(actor, name);
+        journal.recordCatalog(name, "users", "restoreUser");
     }
 
     @DeleteMapping("/users")
@@ -318,6 +349,7 @@ public class FreeIpaController {
     @PreAuthorize("hasRole('ADMIN')")
     public void deleteUser(Authentication actor, @RequestParam String name) {
         admin.deleteUser(actor, name);
+        journal.recordCatalog(name, "users", "deleteUser");
     }
 
     @PostMapping("/groups")
@@ -325,6 +357,7 @@ public class FreeIpaController {
     @PreAuthorize("hasRole('ADMIN')")
     public void createGroup(Authentication actor, @RequestParam String name, @RequestBody FreeIpaGroupSettings request) {
         admin.saveGroup(actor, name, request, true);
+        journal.recordCatalog(name, "groups", "createGroup");
     }
 
     @PutMapping("/groups/member-managers")
@@ -333,6 +366,7 @@ public class FreeIpaController {
     public void changeMemberManager(Authentication actor, @RequestParam String name, @RequestParam String manager,
                                     @RequestParam boolean managerGroup, @RequestParam boolean add) {
         admin.changeMemberManager(actor, name, manager, managerGroup, add);
+        journal.recordCatalog(name, "groups", "changeMemberManager");
     }
 
     @PutMapping("/groups")
@@ -340,6 +374,7 @@ public class FreeIpaController {
     @PreAuthorize("hasRole('ADMIN')")
     public void updateGroup(Authentication actor, @RequestParam String name, @RequestBody FreeIpaGroupSettings request) {
         admin.saveGroup(actor, name, request, false);
+        journal.recordCatalog(name, "groups", "updateGroup");
     }
 
     @DeleteMapping("/groups")
@@ -347,6 +382,7 @@ public class FreeIpaController {
     @PreAuthorize("hasRole('ADMIN')")
     public void deleteGroup(Authentication actor, @RequestParam String name) {
         admin.deleteGroup(actor, name);
+        journal.recordCatalog(name, "groups", "deleteGroup");
     }
 
     public record NewUser(@com.fasterxml.jackson.annotation.JsonProperty(required = true) String firstName,
@@ -359,6 +395,7 @@ public class FreeIpaController {
     @PreAuthorize("hasRole('ADMIN')")
     public void setDisabled(Authentication actor, @RequestParam String username, @RequestParam boolean disabled) {
         admin.setDisabled(actor, username, disabled);
+        journal.recordCatalog(username, "users", "setDisabled");
     }
 
     @PutMapping("/groups/user-members")
@@ -367,6 +404,7 @@ public class FreeIpaController {
     public void changeUserMember(Authentication actor, @RequestParam String group, @RequestParam String login,
                                  @RequestParam boolean add) {
         admin.changeUserMember(actor, group, login, add);
+        journal.recordCatalog(group, "groups", "changeUserMember");
     }
 
     @PutMapping("/groups/members")
@@ -375,6 +413,7 @@ public class FreeIpaController {
     public void addMember(Authentication actor, @RequestParam String group, @RequestParam String member,
                           @RequestParam(defaultValue = "false") boolean nestedGroup) {
         admin.addMember(actor, group, member, nestedGroup);
+        journal.recordCatalog(group, "groups", "addMember");
     }
 
     @DeleteMapping("/groups/members")
@@ -382,5 +421,6 @@ public class FreeIpaController {
     @PreAuthorize("hasRole('ADMIN')")
     public void removeMember(Authentication actor, @RequestParam String group, @RequestParam String memberDn) {
         admin.removeMember(actor, group, memberDn);
+        journal.recordCatalog(group, "groups", "removeMember");
     }
 }

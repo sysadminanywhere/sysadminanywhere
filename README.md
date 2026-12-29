@@ -40,7 +40,7 @@ See [Environment configuration](#environment-configuration) to choose a provider
 - **Group Operations**: Add/remove objects from groups with bulk operations
 - **Password Management**: Secure password reset functionality
 - **User Photos**: Add and manage user profile pictures
-- **CSV Import**: Bulk user import from CSV files
+- **CSV and XLSX import** for users and groups in Active Directory, FreeIPA and OpenLDAP, with preview and rollback
 - **Templates**: Reusable templates for rapid user provisioning
 - **Auditing**: Complete audit trail of all administrative actions
 - **Unlimited Objects**: No artificial limits on AD objects
@@ -87,6 +87,7 @@ See [Environment configuration](#environment-configuration) to choose a provider
 
 ### 🤖 Automation & Integration
 - **n8n Workflows**: Build automation workflows using n8n integration
+- **[Schedule REST API](docs/user-guide-en.md#schedule-rest-api)** for AD, FreeIPA and OpenLDAP. Manage schedules, run reports and download results with an ADMIN session and CSRF protection.
 - **API Support**: Scoped, revocable integration tokens, OpenAPI examples, and per-service Swagger UI
 - **Monitoring**: Automated monitoring and alerting capabilities
 
@@ -249,6 +250,7 @@ WEBHOOKS_CONFIG_PATH=/data/webhooks.json
 API_TOKENS_CONFIG_PATH=/data/api-tokens.json
 MAIL_HOST=
 MAIL_PORT=587
+MAIL_FROM=
 MAIL_USERNAME=
 MAIL_PASSWORD=
 MAIL_SMTP_AUTH=true
@@ -256,6 +258,10 @@ MAIL_SMTP_STARTTLS=true
 ```
 
 To schedule a custom directory report, open **Reports → Report builder**, generate a preview for the selected object type and select **Schedule this report** as an administrator. The schedule saves the preview's report settings and produces a CSV from current directory data. For automatic runs of built-in and custom reports against Active Directory, create an API token with the `directory:read` scope from the main application and set `REPORTS_DIRECTORY_API_TOKEN` on the main service. If a token was created before API tokens retained the issuing sign-in's directory credential context, create a replacement token. **Run now** uses the administrator's current sign-in.
+
+For email delivery, set `MAIL_HOST`, `MAIL_PORT` and the sender address `MAIL_FROM` on Main. If the sender is blank, Main uses `MAIL_USERNAME` when it is a valid email address. Separate recipients with commas. If SMTP rejects the message, the file remains available and the run shows `WARNING`. SMTP acceptance does not guarantee inbox delivery.
+
+For SMTP authentication set `MAIL_USERNAME` and `MAIL_PASSWORD`. Both `MAIL_SMTP_AUTH` and `MAIL_SMTP_STARTTLS` default to `true`. Delivery stops if the server does not offer STARTTLS or certificate verification fails. Set `MAIL_HOST` to a name on the certificate and make sure the JVM trusts the issuing CA. Verify external delivery by comparing the attachment in the test inbox with the saved report.
 
 Report schedules can use an explicit time zone. Weekly schedules can select a weekday. Existing schedules default to the server time zone and Monday. At a daylight saving transition, a missing time moves forward by the offset change and a repeated time uses its first occurrence.
 

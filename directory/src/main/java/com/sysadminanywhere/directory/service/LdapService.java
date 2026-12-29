@@ -1373,7 +1373,6 @@ public class LdapService {
     }
 
     @SneakyThrows
-    @Cacheable(value = "ldap_audit", key = "{#filters}")
     public List<AuditDto> getAuditList(Map<String, String> filters) {
 
         LocalDate startDateFilter = filters.get("startDate") != null ? LocalDate.parse(filters.get("startDate")) : LocalDate.now();
@@ -1398,22 +1397,13 @@ public class LdapService {
                 Value whenCreatedValue = entry.get("whencreated") != null ? entry.get("whencreated").get() : null;
                 Value whenChangedValue = entry.get("whenchanged") != null ? entry.get("whenchanged").get() : null;
 
-                if (whenCreatedValue != null && whenChangedValue != null) {
-
-                    String whenCreated = whenCreatedValue.getString();
-                    String whenChanged = whenChangedValue.getString();
-
-                    DateTimeFormatter formatter = DateTimeFormatter.ofPattern("yyyyMMddHHmmss'.0Z'");
-
-                    item.setWhenCreated(LocalDateTime.parse(whenCreated, formatter));
-                    item.setWhenChanged(LocalDateTime.parse(whenChanged, formatter));
-
-                    String action = item.getWhenChanged().isAfter(item.getWhenCreated()) ? "Changed" : "Created";
-                    item.setAction(action);
-
-                    content.add(item);
+                var formatter = DateTimeFormatter.ofPattern("yyyyMMddHHmmss'.0Z'");
+                if (whenCreatedValue != null) item.setWhenCreated(LocalDateTime.parse(whenCreatedValue.getString(), formatter));
+                if (whenChangedValue != null) item.setWhenChanged(LocalDateTime.parse(whenChangedValue.getString(), formatter));
+                if (item.getWhenCreated() != null && item.getWhenChanged() != null) {
+                    item.setAction(item.getWhenChanged().isAfter(item.getWhenCreated()) ? "Changed" : "Created");
                 }
-
+                content.add(item);
             }
         }
         String nameFilter = filters.getOrDefault("name", "");
@@ -1426,7 +1416,7 @@ public class LdapService {
                         || !item.getDistinguishedName().toLowerCase().contains(distinguishedNameFilter.toLowerCase())))
                 || (!actionFilter.isBlank() && !actionFilter.equalsIgnoreCase("All")
                         && (item.getAction() == null || !item.getAction().equalsIgnoreCase(actionFilter))));
-        content.sort(Comparator.comparing(AuditDto::getWhenChanged).reversed());
+        content.sort(Comparator.comparing(AuditDto::getWhenChanged, Comparator.nullsLast(Comparator.reverseOrder())));
         return content;
     }
 

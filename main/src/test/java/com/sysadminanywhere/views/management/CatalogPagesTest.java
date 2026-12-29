@@ -46,10 +46,51 @@ class CatalogPagesTest {
     }
 
     @Test
+    void skipsUnaddressableRowsWithoutChangingValidNames() {
+        var rows = java.util.Arrays.asList(null, " ", "Valid Name", "hidden");
+        assertEquals(List.of("Valid Name"), DirectoryList.identified(rows, s -> s.equals("hidden") ? null : s));
+    }
+
+    @Test
+    void incompleteResultsTakePrecedenceOverEmptyMessages() {
+        assertEquals("catalog.limit catalog.omitted_identifiers",
+                DirectoryList.resultMessage(true, false, true, true, key -> key));
+        assertEquals("catalog.omitted_identifiers", DirectoryList.resultMessage(true, true, false, true, key -> key));
+        assertEquals("catalog.no_members", DirectoryList.resultMessage(true, true, false, false, key -> key));
+        assertEquals("catalog.no_results", DirectoryList.resultMessage(true, false, false, false, key -> key));
+        assertEquals("", DirectoryList.resultMessage(false, false, false, false, key -> key));
+        assertEquals("unknown", DirectoryList.valueOrUnknown(" ", "unknown"));
+        assertEquals("unknown", DirectoryList.valueOrUnknown(null, "unknown"));
+        var status = new com.vaadin.flow.component.html.Span();
+        DirectoryList.feedback(status, "error", true);
+        assertEquals("alert", status.getElement().getAttribute("role"));
+        DirectoryList.feedback(status, "", false);
+        assertEquals("status", status.getElement().getAttribute("role"));
+        assertEquals(false, status.isVisible());
+    }
+
+    @Test
+    void exportRequiresCompleteSnapshotAndIncludesAllPages() {
+        var snapshot = new CatalogSnapshot();
+        var rows = java.util.stream.IntStream.range(0, 101).mapToObj(i ->
+                new com.sysadminanywhere.common.directory.dto.DirectorySearchResult.Entry("user" + i, "", "", null)).toList();
+        for (boolean limited : List.of(true, false)) {
+            snapshot.page(null, () -> new com.sysadminanywhere.service.DirectoryBrowseService.CatalogPage(
+                    rows, null, limited, !limited));
+            assertNull(snapshot.exportable());
+            snapshot.clear();
+        }
+        snapshot.page(null, () -> new com.sysadminanywhere.service.DirectoryBrowseService.CatalogPage(rows, null, false));
+        assertEquals(101, snapshot.exportable().entries().size());
+        snapshot.clear();
+        assertNull(snapshot.exportable());
+    }
+
+    @Test
     void unknownIsNotEnabled() {
         assertEquals("catalog.unknown", CatalogListController.stateKey(null));
-        assertEquals("freeipa.disabled", CatalogListController.stateKey(true));
-        assertEquals("freeipa.enabled", CatalogListController.stateKey(false));
+        assertEquals("catalog.disabled", CatalogListController.stateKey(true));
+        assertEquals("catalog.enabled", CatalogListController.stateKey(false));
     }
 
     @Test

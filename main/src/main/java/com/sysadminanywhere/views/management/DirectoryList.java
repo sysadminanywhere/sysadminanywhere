@@ -21,6 +21,30 @@ import java.util.function.Function;
 
 
 public final class DirectoryList extends VerticalLayout {
+    public static <T> java.util.List<T> identified(java.util.List<T> rows, Function<T, String> identifier) {
+        return rows.stream().filter(java.util.Objects::nonNull).filter(row -> {
+            String name = identifier.apply(row);
+            return name != null && !name.isBlank();
+        }).toList();
+    }
+
+    public static String valueOrUnknown(String value, String unknown) {
+        return value == null || value.isBlank() ? unknown : value;
+    }
+
+    public static void feedback(Span target, String message, boolean error) {
+        target.getElement().setAttribute("role", error ? "alert" : "status");
+        target.setText(message);
+        target.setVisible(!message.isEmpty());
+    }
+
+    public static String resultMessage(boolean empty, boolean members, boolean limited, boolean omitted,
+                                       Function<String, String> text) {
+        String warning = limited ? text.apply("catalog.limit") : "";
+        if (omitted) warning = (warning + " " + text.apply("catalog.omitted_identifiers")).strip();
+        return warning.isEmpty() && empty ? text.apply(members ? "catalog.no_members" : "catalog.no_results") : warning;
+    }
+
     public static void configureSelection(Grid<?> grid) {
         grid.setSelectionMode(com.sysadminanywhere.security.UiAuthorization.isAdmin()
                 ? Grid.SelectionMode.MULTI : Grid.SelectionMode.NONE);

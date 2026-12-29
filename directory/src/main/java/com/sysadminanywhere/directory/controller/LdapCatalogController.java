@@ -1,5 +1,6 @@
 package com.sysadminanywhere.directory.controller;
 
+import com.sysadminanywhere.directory.service.ChangeJournalService;
 import com.sysadminanywhere.common.directory.dto.DirectorySearchResult;
 import com.sysadminanywhere.common.directory.dto.OpenLdapCapabilities;
 import com.sysadminanywhere.common.directory.dto.OpenLdapDescriptionDto;
@@ -29,11 +30,13 @@ import java.util.List;
 
 @RestController
 public class LdapCatalogController {
+    private final ChangeJournalService journal;
     private final LdapCatalogService directory;
 
     private final OpenLdapMembershipService membership;
 
-    public LdapCatalogController(LdapCatalogService directory, OpenLdapMembershipService membership) {
+    public LdapCatalogController(LdapCatalogService directory, OpenLdapMembershipService membership, ChangeJournalService journal) {
+        this.journal = journal;
         this.directory = directory;
         this.membership = membership;
     }
@@ -80,12 +83,14 @@ public class LdapCatalogController {
     public void assignOpenLdapPasswordPolicy(@RequestParam String login, @RequestBody OpenLdapPasswordPolicyDto.Assignment request)
             throws LdapException {
         directory.assignOpenLdapPasswordPolicy(login, request);
+        journal.recordCatalog(login, "users", "assignOpenLdapPasswordPolicy");
     }
 
     @PutMapping("/api/openldap/users/password/change")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void changeOpenLdapPassword(@RequestBody OpenLdapPasswordChangeDto.Change request) {
         directory.changeOpenLdapPassword(request.currentPassword(), request.newPassword());
+        journal.recordCatalog(null, "users", "changeOpenLdapPassword");
     }
 
     @PutMapping("/api/openldap/users/password/reset")
@@ -93,6 +98,7 @@ public class LdapCatalogController {
     public void resetOpenLdapPassword(@RequestParam String login, @RequestBody OpenLdapPasswordChangeDto.Reset request)
             throws LdapException {
         directory.resetOpenLdapPassword(login, request.newPassword());
+        journal.recordCatalog(login, "users", "resetOpenLdapPassword");
     }
 
     @PutMapping("/api/openldap/users/account-lock")
@@ -100,6 +106,7 @@ public class LdapCatalogController {
     public void changeOpenLdapAccountLock(@RequestParam String login,
                                          @RequestParam OpenLdapPasswordPolicyDto.AccountAction action) throws LdapException {
         directory.changeOpenLdapAccountLock(login, action);
+        journal.recordCatalog(login, "users", "changeOpenLdapAccountLock");
     }
 
     @GetMapping("/api/openldap/users/password-policy")
@@ -122,12 +129,14 @@ public class LdapCatalogController {
     public void renameOpenLdapUser(@RequestParam String login, @RequestBody OpenLdapUserDto.Rename request)
             throws LdapException {
         directory.renameOpenLdapUser(login, request.login());
+        journal.recordCatalog(login, "users", "renameOpenLdapUser");
     }
 
     @DeleteMapping("/api/openldap/users")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void deleteOpenLdapUser(@RequestParam String login) throws LdapException {
         directory.deleteOpenLdapUser(login);
+        journal.recordCatalog(login, "users", "deleteOpenLdapUser");
     }
 
     @PutMapping("/api/openldap/users/attributes")
@@ -135,12 +144,14 @@ public class LdapCatalogController {
     public void updateOpenLdapUserAttributes(@RequestParam String login, @RequestBody OpenLdapUserDto.Attributes request)
             throws LdapException {
         directory.updateOpenLdapUserAttributes(login, request);
+        journal.recordCatalog(login, "users", "updateOpenLdapUserAttributes");
     }
 
     @PostMapping("/api/openldap/users")
     @ResponseStatus(HttpStatus.CREATED)
     public void createOpenLdapUser(@RequestBody OpenLdapUserDto request) throws LdapException {
         directory.createOpenLdapUser(request);
+        journal.recordCatalog(request.login(), "users", "createOpenLdapUser");
     }
 
     @GetMapping("/api/openldap/organizational-units")
@@ -158,18 +169,21 @@ public class LdapCatalogController {
     @ResponseStatus(HttpStatus.CREATED)
     public void createOpenLdapOu(@RequestBody OpenLdapOuDto request) throws LdapException {
         directory.createOpenLdapOu(request);
+        journal.recordCatalog(request.name(), "organizational-units", "createOpenLdapOu");
     }
 
     @PostMapping("/api/openldap/groups")
     @ResponseStatus(HttpStatus.CREATED)
     public void createOpenLdapGroup(@RequestBody OpenLdapGroupDto request) throws LdapException {
         directory.createOpenLdapGroup(request);
+        journal.recordCatalog(request.name(), "groups", "createOpenLdapGroup");
     }
 
     @DeleteMapping("/api/openldap/organizational-units")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void deleteOpenLdapOu(@RequestParam String dn) throws LdapException {
         directory.deleteOpenLdapOu(dn);
+        journal.recordCatalog(dn, "organizational-units", "deleteOpenLdapOu");
     }
 
     @PutMapping("/api/openldap/organizational-units/location")
@@ -177,6 +191,7 @@ public class LdapCatalogController {
     public void relocateOpenLdapOu(@RequestParam String dn, @RequestBody OpenLdapOuDto.Relocation request)
             throws LdapException {
         directory.relocateOpenLdapOu(dn, request);
+        journal.recordCatalog(dn, "organizational-units", "relocateOpenLdapOu");
     }
 
     @PutMapping("/api/openldap/organizational-units/description")
@@ -184,6 +199,7 @@ public class LdapCatalogController {
     public void updateOpenLdapOuDescription(@RequestParam String dn, @RequestBody OpenLdapDescriptionDto request)
             throws LdapException {
         directory.updateOpenLdapOuDescription(dn, request.description());
+        journal.recordCatalog(dn, "organizational-units", "updateOpenLdapOuDescription");
     }
 
     @PutMapping("/api/openldap/groups/name")
@@ -191,12 +207,14 @@ public class LdapCatalogController {
     public void renameOpenLdapGroup(@RequestParam String group, @RequestBody OpenLdapGroupDto.Rename request)
             throws LdapException {
         directory.renameOpenLdapGroup(group, request.name());
+        journal.recordCatalog(group, "groups", "renameOpenLdapGroup");
     }
 
     @DeleteMapping("/api/openldap/groups")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void deleteOpenLdapGroup(@RequestParam String group) throws LdapException {
         directory.deleteOpenLdapGroup(group);
+        journal.recordCatalog(group, "groups", "deleteOpenLdapGroup");
     }
 
     @PutMapping("/api/openldap/groups/description")
@@ -204,12 +222,14 @@ public class LdapCatalogController {
     public void updateOpenLdapGroupDescription(@RequestParam String group, @RequestBody OpenLdapDescriptionDto request)
             throws LdapException {
         directory.updateOpenLdapGroupDescription(group, request.description());
+        journal.recordCatalog(group, "groups", "updateOpenLdapGroupDescription");
     }
 
     @PutMapping("/api/openldap/groups/user-members")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void changeUserMember(@RequestParam String group, @RequestParam String login, @RequestParam boolean add) {
         directory.changeOpenLdapUserMember(group, login, add);
+        journal.recordCatalog(group, "groups", "changeUserMember");
     }
 
     @PutMapping("/api/openldap/groups/members")
@@ -217,7 +237,14 @@ public class LdapCatalogController {
     public void changeOpenLdapGroupMember(@RequestParam String group, @RequestParam boolean add,
                                          @RequestBody MembershipChange change) {
         directory.changeOpenLdapGroupMember(group, change.member(), add);
+        journal.recordCatalog(group, "groups", "changeOpenLdapGroupMember");
     }
 
     public record MembershipChange(String member) {}
+
+    @GetMapping({"/api/freeipa/change-history", "/api/openldap/change-history"})
+    public List<com.sysadminanywhere.common.directory.dto.ChangeJournalDto> history(
+            @RequestParam Map<String, String> filters, jakarta.servlet.http.HttpServletRequest request) {
+        return journal.catalogHistory(filters, request.isUserInRole("ADMIN"));
+    }
 }

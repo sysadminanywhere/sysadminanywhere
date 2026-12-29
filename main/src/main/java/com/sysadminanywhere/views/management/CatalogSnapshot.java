@@ -10,6 +10,11 @@ final class CatalogSnapshot {
     private static final int PAGE_SIZE = 100;
     private CatalogPage snapshot;
 
+    CatalogPage exportable() {
+        return snapshot == null || snapshot.entries().isEmpty() || snapshot.limitReached()
+                || snapshot.omittedIdentifiers() ? null : snapshot;
+    }
+
     int pageOf(String name, int fallback) {
         var entries = snapshot.entries();
         for (int i = 0; i < entries.size(); i++) {

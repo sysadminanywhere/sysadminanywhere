@@ -19,6 +19,12 @@ public class ReportDirectoryClient {
         this.client = client;
     }
 
+    com.sysadminanywhere.common.directory.dto.DirectorySearchResult catalog(String provider, String entry, String token) {
+        return client.get().uri("/api/{provider}/{entry}?limit=1000", provider, entry)
+                .headers(headers -> headers.setBearerAuth(token)).retrieve()
+                .body(com.sysadminanywhere.common.directory.dto.DirectorySearchResult.class);
+    }
+
     List<UserEntry> users(String token, String filter, String[] attributes) {
         return list("users", token, filter, attributes, UserEntry[].class);
     }

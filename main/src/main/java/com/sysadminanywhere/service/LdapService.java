@@ -292,17 +292,12 @@ public class LdapService {
     }
 
     public Page<AuditDto> getAudit(Pageable pageable, Map<String, String> filters) {
-        try {
-            PageResponse<AuditDto> response = ldapServiceClient.getAudit(
-                pageable.getPageNumber(),
-                pageable.getPageSize(),
-                pageable.getSort().toString(),
-                filters
-            ).getBody();
-            return new PageImpl<>(response.content(), PageRequest.of(response.page(), response.size()), response.totalElements());
-        } catch (Exception e) {
-            return new PageImpl<>(new ArrayList<>(), pageable, 0);
+        var response = ldapServiceClient.getAudit(pageable.getPageNumber(), pageable.getPageSize(),
+                pageable.getSort().toString(), filters).getBody();
+        if (response == null || response.content() == null) {
+            throw new org.springframework.web.client.RestClientException("Missing audit response");
         }
+        return new PageImpl<>(response.content(), pageable, response.totalElements());
     }
 
     public List<AuditDto> getAuditList(Map<String, String> filters) {
@@ -330,12 +325,9 @@ public class LdapService {
     }
 
     public List<ChangeJournalDto> getChangeHistory(Map<String, String> filters) {
-        try {
-            List<ChangeJournalDto> result = ldapServiceClient.getChangeHistory(filters).getBody();
-            return result == null ? new ArrayList<>() : result;
-        } catch (Exception exception) {
-            return new ArrayList<>();
-        }
+        var result = ldapServiceClient.getChangeHistory(filters).getBody();
+        if (result == null) throw new org.springframework.web.client.RestClientException("Missing change history");
+        return result;
     }
 
     public DomainHealthDto getDomainHealth() {

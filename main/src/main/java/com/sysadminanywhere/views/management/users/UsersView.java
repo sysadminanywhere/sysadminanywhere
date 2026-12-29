@@ -244,7 +244,8 @@ public class UsersView extends Div implements MenuControl, HasDynamicTitle, Befo
         DirectoryList.configureSelection(grid);
         DirectoryList.enableKeyboardOpen(grid);
         DirectoryList.configureGrid(grid, false, getMessage("common.cn"), UserEntry::getCn, UserEntry::isDisabled);
-        grid.addColumn("description").setHeader(getMessage("common.description")).setAutoWidth(true);
+        grid.addColumn(row -> DirectoryList.valueOrUnknown(row.getDescription(), getMessage("catalog.unknown")))
+                .setKey("description").setSortProperty("description").setHeader(getMessage("common.description")).setAutoWidth(true);
 
         var positions = new java.util.WeakHashMap<UserEntry, Integer>();
         grid.addItemClickListener(item -> {
@@ -262,17 +263,16 @@ public class UsersView extends Div implements MenuControl, HasDynamicTitle, Befo
                 var page = browsing.activeDirectory().users(
                         PageRequest.of(query.getPage(), query.getPageSize(), VaadinSpringDataHelpers.toSpringDataSort(query)),
                         appliedFilter);
-                var rows = page.getContent();
-                directoryError.getElement().setAttribute("role", "status");
-                directoryError.setText(getMessage("catalog.no_results"));
-                directoryError.setVisible(query.getOffset() == 0 && rows.isEmpty());
+                var rows = DirectoryList.identified(page.getContent(), UserEntry::getCn);
+                DirectoryList.feedback(directoryError, DirectoryList.resultMessage(
+                        query.getOffset() == 0 && rows.isEmpty(), false, false,
+                        rows.size() != page.getNumberOfElements(), this::getMessage), false);
                 for (int i = 0; i < rows.size(); i++) positions.put(rows.get(i), query.getOffset() + i);
                 return rows.stream();
             } catch (RuntimeException exception) {
                 org.slf4j.LoggerFactory.getLogger(getClass()).warn("Directory load failed", exception);
-                directoryError.getElement().setAttribute("role", "alert");
-                directoryError.setText(getMessage(DirectoryBrowseService.directoryErrorKey(exception, "directory.unavailable")));
-                directoryError.setVisible(true);
+                DirectoryList.feedback(directoryError, getMessage(
+                        DirectoryBrowseService.directoryErrorKey(exception, "directory.unavailable")), true);
                 return java.util.stream.Stream.empty();
             }
         });

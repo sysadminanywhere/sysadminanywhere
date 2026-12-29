@@ -345,7 +345,8 @@ public class ReportBuilderView extends VerticalLayout implements HasDynamicTitle
             showResult(definition, builder.build(definition.category(), definition.columns(), definition.conditions(), definition.mode(), definition.groupBy()));
         } catch (RuntimeException exception) {
             log.warn("Unable to generate a custom report", exception);
-            result.add(new Span(message("report_parameters.error")));
+            result.add(new Span(message(com.sysadminanywhere.service.DirectoryBrowseService
+                    .directoryErrorKey(exception, "report_parameters.error"))));
         }
     }
 

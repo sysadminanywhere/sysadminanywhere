@@ -101,6 +101,7 @@ public class LoginView extends LoginOverlay implements BeforeEnterObserver, HasD
 
                     VaadinSession.getCurrent().setAttribute("jwt_token", response.token());
 
+                    VaadinSession.getCurrent().getSession().setAttribute("scheduleDirectoryToken", response.token());
                     authenticatedUser.save(response.username());
 
                     getUI().ifPresent(ui -> ui.navigate(homeRoute));

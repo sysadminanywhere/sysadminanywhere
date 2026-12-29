@@ -211,7 +211,7 @@ final class CatalogCard extends VerticalLayout {
     private TextField field(String key, String value) {
         var field = new TextField(text(key));
         field.setWidthFull();
-        field.setValue(value == null || value.isBlank() ? text("catalog.unknown") : value);
+        field.setValue(DirectoryList.valueOrUnknown(value, text("catalog.unknown")));
         field.setReadOnly(true);
         return field;
     }

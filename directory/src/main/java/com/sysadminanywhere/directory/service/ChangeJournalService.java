@@ -3,6 +3,7 @@ package com.sysadminanywhere.directory.service;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sysadminanywhere.common.directory.dto.ChangeJournalDto;
+import com.sysadminanywhere.common.directory.DirectoryProvider;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.directory.api.ldap.model.entry.Entry;
 import org.springframework.beans.factory.annotation.Value;
@@ -30,11 +31,19 @@ public class ChangeJournalService {
     private final Path journalPath;
     private final int maxEntries;
 
-    public ChangeJournalService(ObjectMapper objectMapper,
+    public ChangeJournalService(ObjectMapper objectMapper, String journalPath, int maxEntries) {
+        this(objectMapper, DirectoryProvider.AD, journalPath, maxEntries);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public ChangeJournalService(ObjectMapper objectMapper, @Value("${directory.provider}") DirectoryProvider provider,
                                 @Value("${directory.audit.journal-path:${user.dir}/data/change-journal.json}") String journalPath,
                                 @Value("${directory.audit.journal-max-entries:10000}") int maxEntries) {
         this.objectMapper = objectMapper;
-        this.journalPath = Paths.get(journalPath);
+        this.journalPath = Paths.get(switch (provider) {
+            case FREEIPA, OPENLDAP -> journalPath + "." + provider.name().toLowerCase(Locale.ROOT);
+            default -> journalPath;
+        });
         this.maxEntries = Math.max(1, maxEntries);
     }
 
@@ -52,6 +61,26 @@ public class ChangeJournalService {
                     LocalDateTime.now(),
                     attributes(before),
                     attributes(after));
+            append(item);
+        } catch (RuntimeException exception) {
+            log.warn("Unable to capture change journal entry", exception);
+        }
+    }
+
+    public synchronized void recordCatalog(String name, String resource, String operation) {
+        String action = operation.startsWith("create") ? "Created" : operation.startsWith("delete") ? "Deleted" : "Changed";
+        append(new ChangeJournalDto(UUID.randomUUID().toString(), name == null ? actor() : name,
+                "organizational-units".equals(resource) && name != null && name.contains("=") ? name : "",
+                resource, action, actor(), LocalDateTime.now(), Map.of(), Map.of("operation", operation)));
+    }
+
+    public List<ChangeJournalDto> catalogHistory(Map<String, String> filters, boolean administrator) {
+        String caller = actor();
+        return find(filters).stream().filter(item -> administrator || caller.equals(item.getActor())).toList();
+    }
+
+    private void append(ChangeJournalDto item) {
+        try {
             List<ChangeJournalDto> items = read();
             items.add(item);
             if (items.size() > maxEntries) {
@@ -94,8 +123,7 @@ public class ChangeJournalService {
         try {
             items = read();
         } catch (IOException | RuntimeException exception) {
-            log.warn("Unable to read change journal: {}", exception.getMessage());
-            return new ArrayList<>();
+            throw new IllegalStateException("Unable to read change journal", exception);
         }
         return items.stream().filter(Objects::nonNull).filter(item -> contains(item.getObjectName(), objectName)
                 && contains(item.getDistinguishedName(), distinguishedName)
@@ -113,7 +141,10 @@ public class ChangeJournalService {
             return new ArrayList<>();
         }
         List<ChangeJournalDto> result = objectMapper.readValue(journalPath.toFile(), new TypeReference<>() {});
-        return result == null ? new ArrayList<>() : result;
+        if (result == null || result.stream().anyMatch(Objects::isNull)) {
+            throw new IOException("Incomplete change journal");
+        }
+        return result;
     }
 
     private Map<String, String> attributes(Entry entry) {

@@ -17,8 +17,8 @@ import com.vaadin.flow.component.html.H3;
 import com.vaadin.flow.component.html.Paragraph;
 import com.vaadin.flow.component.html.Span;
 import com.vaadin.flow.component.icon.Icon;
-import com.vaadin.flow.component.notification.Notification;
-import com.vaadin.flow.component.notification.NotificationVariant;
+import com.sysadminanywhere.service.DirectoryBrowseService;
+import com.sysadminanywhere.views.management.DirectoryList;
 import com.vaadin.flow.component.orderedlayout.FlexComponent;
 import com.vaadin.flow.component.orderedlayout.FlexLayout;
 import com.vaadin.flow.component.orderedlayout.HorizontalLayout;
@@ -43,6 +43,7 @@ public class AuditView extends Div implements HasDynamicTitle {
     private String id;
 
     private Grid<AuditDto> grid;
+    private final Span status = new Span();
 
     private final AuditView.Filters filters;
     private final LdapService ldapService;
@@ -57,7 +58,7 @@ public class AuditView extends Div implements HasDynamicTitle {
         addClassNames("gridwith-filters-view");
 
         filters = new AuditView.Filters(() -> refreshGrid(), ldapService, messageSource, localeService);
-        VerticalLayout layout = new VerticalLayout(createMobileFilters(), filters, createGrid());
+        VerticalLayout layout = new VerticalLayout(createMobileFilters(), filters, status, createGrid());
         layout.setSizeFull();
         add(layout);
     }
@@ -113,8 +114,13 @@ public class AuditView extends Div implements HasDynamicTitle {
             this.startDate = new DatePicker(getMessage("audit_view.date"));
             this.endDate = new DatePicker();
 
-            action.setItems(getMessage("common.all"), getMessage("audit_view.changed"), getMessage("audit_view.created"));
-            action.setValue(getMessage("common.all"));
+            action.setItems("All", "Changed", "Created");
+            action.setItemLabelGenerator(code -> getMessage(switch (code) {
+                case "Changed" -> "audit_view.changed";
+                case "Created" -> "audit_view.created";
+                default -> "common.all";
+            }));
+            action.setValue("All");
 
             startDate.setValue(LocalDate.now());
 
@@ -131,7 +137,7 @@ public class AuditView extends Div implements HasDynamicTitle {
                 distinguishedName.clear();
 
                 action.clear();
-                action.setValue(getMessage("common.all"));
+                action.setValue("All");
 
                 startDate.clear();
                 startDate.setValue(LocalDate.now());
@@ -173,13 +179,9 @@ public class AuditView extends Div implements HasDynamicTitle {
             Map<String, String> filters = new HashMap<>();
             filters.put("name", name.getValue());
             filters.put("distinguishedName", distinguishedName.getValue());
-            String selectedAction = action.getValue();
-            if (selectedAction != null && selectedAction.equals(getMessage("audit_view.changed"))) {
-                selectedAction = "Changed";
-            } else if (selectedAction != null && selectedAction.equals(getMessage("audit_view.created"))) {
-                selectedAction = "Created";
+            if (!action.isEmpty() && !"All".equals(action.getValue())) {
+                filters.put("action", action.getValue());
             }
-            filters.put("action", selectedAction);
 
             if(startDate.getValue() != null)
                 filters.put("startDate", startDate.getValue().toString());
@@ -193,22 +195,29 @@ public class AuditView extends Div implements HasDynamicTitle {
 
     private Component createGrid() {
         grid = new Grid<>(AuditDto.class, false);
-        grid.addColumn("name").setHeader(getMessage("audit_view.name")).setAutoWidth(true);
-        grid.addColumn("distinguishedName").setHeader(getMessage("audit_view.distinguished_name")).setAutoWidth(true);
-        grid.addColumn("action").setHeader(getMessage("audit_view.action")).setAutoWidth(true);
-        grid.addColumn("objectClass").setHeader(getMessage("audit_view.object_class")).setAutoWidth(true);
-        grid.addColumn("whenChanged").setHeader(getMessage("audit_view.when_changed")).setAutoWidth(true);
+        grid.addColumn(row -> value(row.getName())).setHeader(getMessage("audit_view.name")).setAutoWidth(true);
+        grid.addColumn(row -> value(row.getDistinguishedName())).setHeader(getMessage("audit_view.distinguished_name")).setAutoWidth(true);
+        grid.addColumn(row -> value(row.getAction())).setHeader(getMessage("audit_view.action")).setAutoWidth(true);
+        grid.addColumn(row -> value(row.getObjectClass())).setHeader(getMessage("audit_view.object_class")).setAutoWidth(true);
+        grid.addColumn(row -> value(row.getWhenChanged())).setHeader(getMessage("audit_view.when_changed")).setAutoWidth(true);
 
         grid.addItemClickListener(event -> showAuditDetails(event.getItem()));
 
-        try {
-            grid.setItems(query -> ldapService.getAudit(
-                    PageRequest.of(query.getPage(), query.getPageSize(), VaadinSpringDataHelpers.toSpringDataSort(query)),
-                    filters.getFilters()).stream());
-        } catch (Exception ex) {
-            Notification notification = Notification.show(ex.getMessage());
-            notification.addThemeVariants(NotificationVariant.LUMO_ERROR);
-        }
+        grid.setItems(query -> {
+            try {
+                var rows = ldapService.getAudit(PageRequest.of(query.getPage(), query.getPageSize(),
+                        VaadinSpringDataHelpers.toSpringDataSort(query)), filters.getFilters()).getContent();
+                boolean partial = rows.stream().anyMatch(row -> row.getWhenCreated() == null
+                        || row.getWhenChanged() == null || row.getAction() == null || row.getObjectClass() == null);
+                DirectoryList.feedback(status, partial ? getMessage("catalog.partial_fields")
+                        : query.getOffset() == 0 && rows.isEmpty() ? getMessage("catalog.no_results") : "", false);
+                return rows.stream();
+            } catch (RuntimeException error) {
+                DirectoryList.feedback(status, getMessage(DirectoryBrowseService.directoryErrorKey(
+                        error, "directory.unavailable")), true);
+                return java.util.stream.Stream.empty();
+            }
+        });
 
         grid.addThemeVariants(GridVariant.LUMO_NO_BORDER);
         grid.addClassNames(LumoUtility.Border.TOP, LumoUtility.BorderColor.CONTRAST_10);
@@ -237,7 +246,7 @@ public class AuditView extends Div implements HasDynamicTitle {
     }
 
     private String value(Object value) {
-        return value == null ? "—" : value.toString();
+        return value == null || value.toString().isBlank() ? getMessage("catalog.unknown") : value.toString();
     }
 
     public String getPageTitle() {

@@ -18,6 +18,16 @@ import static org.mockito.Mockito.when;
 
 class DirectoryBrowseServiceTest {
     @Test
+    void distinguishesConflictsFromTemporaryFailures() {
+        for (var code : List.of(HttpStatus.CONFLICT, HttpStatus.PRECONDITION_FAILED)) {
+            assertEquals("catalog.changed", DirectoryBrowseService.directoryErrorKey(new HttpClientErrorException(code), "fallback"));
+        }
+        var outage = new org.springframework.web.client.HttpServerErrorException(HttpStatus.SERVICE_UNAVAILABLE);
+        assertEquals("directory.unavailable", DirectoryBrowseService.directoryErrorKey(outage, "fallback"));
+        assertEquals("catalog.write_unconfirmed", DirectoryBrowseService.writeErrorKey(outage, "fallback"));
+    }
+
+    @Test
     void distinguishesInterruptedReadsFromUnconfirmedWrites() {
         var failure = new org.springframework.web.client.ResourceAccessException("internal endpoint");
         assertEquals("catalog.connection_lost", DirectoryBrowseService.directoryErrorKey(failure, "fallback"));

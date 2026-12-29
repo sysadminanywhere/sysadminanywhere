@@ -28,6 +28,10 @@ import java.util.List;
 import java.util.Map;
 
 public interface LdapCatalogClient {
+    @GetExchange("/api/{provider}/change-history")
+    List<com.sysadminanywhere.common.directory.dto.ChangeJournalDto> changes(
+            @PathVariable String provider, @RequestParam java.util.Map<String, String> filters);
+
     @GetExchange("/api/openldap/schema")
     OpenLdapSchemaDto openLdapSchema();
 

@@ -53,6 +53,12 @@ In FreeIPA and OpenLDAP, administrators can select users, open **⋯**, and add 
 
 **Active Directory import and rollback.** Use the first row for headers. User imports require `displayName`, `firstName`, `lastName`, `accountName` and `password`. Groups require `name`, `scope` (Local, Global or Universal) and `type` (Security or Distribution). XLSX imports use the first sheet. Check the target container and each row’s status. Choose Rollback import before closing the dialog to remove all entries created successfully in that dialog. Entries with a mismatched DN or identifier are skipped. If rollback is incomplete, check the remaining entries and delete permissions.
 
+**FreeIPA and OpenLDAP import.** Open Import in Users or Groups. Copy the headers shown in the dialog into the first row of a comma-separated UTF-8 CSV or the first XLSX sheet. FreeIPA uses `accountName,firstName,lastName` for users and `name,description,posix,gidNumber` for groups. OpenLDAP user fields follow the profile and login attribute. For groups use `name,type,gidNumber,initialMember`. Supply a GID for `posixGroup` or the first member DN for `groupOfNames` and `groupOfUniqueNames`. Set passwords separately. Review the preview before importing. Invalid rows are skipped. Roll back successful creations while the dialog is open. Check entries manually if their ID or DN cannot be verified.
+
+**Directory results and errors.** “No data” means the value is missing or hidden. If results are limited or entries lack identifiers, narrow the search and check your permissions. An empty list with a warning cannot confirm that no entries exist. Sign in again after session expiry. For conflicts, reopen the entry and compare values. If a save could not be confirmed, refresh the card before retrying.
+
+**Audit, CSV and schedules.** In AD, readers can view audit entries and export accessible reports. Managing schedules requires the ADMIN application role. When date filter values are missing, the preview shows a warning and hides export and scheduling. For FreeIPA and OpenLDAP, choose Download CSV in Users or Groups. The file includes available values from all pages of the current search. Empty results, server limits and omitted identifiers disable the download. Narrow your search. AD audit and schedules are unavailable in these directories.
+
 **Editing users and groups.** Open a card and select **Edit**. Check the object name in the heading. **Save** submits changes and **Cancel** closes the form without writing. When you start editing from a card, cancelling returns you to that card. A successful write displays a notification and refreshes the card. If the server rejects an update, the form retains the draft. If the entry changed, reopen the editor to review current values.
 
 **Returning to results.** In FreeIPA and OpenLDAP, use the list menu item or the browser Back button. The application reruns the last applied search, restores sorting and opens the page containing the entry. If the entry is gone, focus returns to the search box. An unsubmitted search draft is kept separately. Sorting covers all retrieved results up to the directory limit. In AD, returning via Users or Groups in the card menu or using the browser’s Back button restores filters, sorting and position in the lazy-loaded grid. Bulk selections are cleared. Saved state is available only in the current session.
@@ -479,6 +485,10 @@ Open **Reports → Scheduled reports** (`/reports/scheduled`) as an administrato
 
 For automatic runs against Active Directory, create a new API token with the `directory:read` scope under **Settings → API tokens**. Set `REPORTS_DIRECTORY_API_TOKEN` in the main application's environment. In Docker, put the value in `docker/prod/.env` and recreate the `sysadminanywhere` container. Reissue older tokens that do not retain the issuing session's directory context. **Run now** uses the administrator's current sign-in.
 
+For email delivery, set `MAIL_HOST`, `MAIL_PORT` and the sender address `MAIL_FROM` on Main. If the sender is blank, Main uses `MAIL_USERNAME` when it is a valid email address. Separate recipients with commas. If SMTP rejects the message, the file remains available and the run shows `WARNING`. SMTP acceptance does not guarantee inbox delivery.
+
+For SMTP authentication set `MAIL_USERNAME` and `MAIL_PASSWORD`. Both `MAIL_SMTP_AUTH` and `MAIL_SMTP_STARTTLS` default to `true`. Delivery stops if the server does not offer STARTTLS or certificate verification fails. Set `MAIL_HOST` to a name on the certificate and make sure the JVM trusts the issuing CA. Verify external delivery by comparing the attachment in the test inbox with the saved report.
+
 Download files from the last 100 runs in history. For built-in user reports, you can compare two runs of the same schedule with matching parameters and available snapshots. The comparison uses directory GUIDs and shows users added to or removed from the result, along with changed column values.
 
 ### 8.4 Security audit (`/security/audit`)
@@ -590,3 +600,44 @@ Service "About" page with product/version information.
 - `Incidents`, `Inventory`, `Automation` sections depend on availability of corresponding backend services; on unavailability, `service unavailable` error is shown.
 - Some actions open n8n in separate tab at `http://localhost:5678`.
 - Most pages are optimized for responsive mode: filters collapse in mobile view.
+
+## FreeIPA / OpenLDAP
+
+In FreeIPA and OpenLDAP, open Change history under Management. It records successful operations through the application with the actor, target and time. It excludes passwords, attribute snapshots and changes made with other tools. Readers see their own events. Application administrators (ADMIN) see the catalog history and manage schedules.
+
+Choose users or groups for a CSV of the available fields. Results over the 1,000-row limit, missing identifiers or duplicate names fail the run without a file. Run now uses the current session. For automatic runs set `REPORTS_LDAP_USERNAME` and `REPORTS_LDAP_PASSWORD` in Main for a dedicated account with only the READER application role. Restrict its read access in the directory. Schedules, output and history are stored separately per provider.
+
+## Schedule REST API
+
+Sign in to Main with the ADMIN application role. Delegated operators need the same role. Readers have no access. Use the same browser session and include the header returned by GET /csrf for POST, PUT and DELETE. Manual runs use the caller's directory permissions. Automatic runs use the configured background credentials.
+
+All paths below are relative to `/api/reports/schedules`.
+
+| Method | Path | Result |
+| --- | --- | --- |
+| GET | base path | List schedules |
+| GET | /csrf | Header name and session token for CSRF protection |
+| POST | base path | Create without id, returns 201 and Location |
+| GET, PUT, DELETE | /`{id}` | Read, replace in full or delete (204) |
+| POST | /`{id}`/runs | Run synchronously, including disabled schedules |
+| GET | /runs | Up to 100 recent runs |
+| GET | /files/`{name}` | Download by the file field of a run |
+
+This console example creates a disabled schedule without recipients. For AD replace `catalog` with `users` for the standard users report. FreeIPA and OpenLDAP support CSV for users or groups with the `catalog` template. AD supports CSV/PDF templates and custom CSV with `reportId` set to `custom` and a `definition`. For weekly reports use `WEEKLY` and a `dayOfWeek` such as `MONDAY`. The time zone defaults to the server zone.
+
+```js
+const base = '/api/reports/schedules'
+const {header, token} = await (await fetch(base + '/csrf')).json()
+const response = await fetch(base, {
+  method: 'POST',
+  headers: {'Content-Type': 'application/json', [header]: token},
+  body: JSON.stringify({
+    name: 'Users', entry: 'users', reportId: 'catalog', format: 'CSV',
+    enabled: false, frequency: 'DAILY', hour: 8, minute: 0, timeZone: 'UTC'
+  })
+})
+if (!response.ok) throw new Error(String(response.status))
+console.log(await response.json())
+```
+
+Check status even on HTTP 200. Run states are COMPLETED, WARNING and FAILED. HTTP errors include 400 for invalid input, 401 for reads without a session, 403 for denied access or invalid CSRF and 404 for missing schedules or files.

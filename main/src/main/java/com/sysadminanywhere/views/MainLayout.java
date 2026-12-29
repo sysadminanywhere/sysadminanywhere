@@ -163,6 +163,13 @@ public class MainLayout extends AppLayout implements AfterNavigationObserver, Be
             managementSubNavs = new SideNav();
             managementSubNavs.addItem(createSideNavItem(getMessage("main_layout.users"), UsersView.class),
                     createSideNavItem(getMessage("main_layout.groups"), GroupsView.class));
+            if (ldapCatalog()) {
+                managementSubNavs.addItem(createSideNavItem(getMessage("change_history_view.title"),
+                        com.sysadminanywhere.views.domain.ChangeHistoryView.class));
+                if (UiAuthorization.isAdmin()) {
+                    managementSubNavs.addItem(createSideNavItem(getMessage("main_layout.scheduled_reports"), ScheduledReportsView.class));
+                }
+            }
             topMenu = new VerticalLayout(createMainButtonItem("main_layout.management",
                     getMessage("main_layout.management"), UsersView.class, "icons/management.svg"));
             topMenu.setPadding(false);
@@ -296,13 +303,15 @@ public class MainLayout extends AppLayout implements AfterNavigationObserver, Be
             return;
         }
         if (directoryProvider != DirectoryProvider.AD
+                && !(ldapCatalog() && ("management/change-history".equals(path)
+                    || ("reports/scheduled".equals(path) && UiAuthorization.isAdmin())))
                 && !UsersView.ROUTE.equals(path) && !GroupsView.ROUTE.equals(path)
                 && !"settings/settings".equals(path) && !"settings/help".equals(path) && !"settings/about".equals(path)
                 && !"login".equals(path) && !"entra-login".equals(path)) {
             event.forwardTo(UsersView.class);
             return;
         }
-        if (directoryProvider == DirectoryProvider.AD && ("management/freeipa".equals(path)
+        if (directoryProvider == DirectoryProvider.AD && ("management/change-history".equals(path) || "management/freeipa".equals(path)
                 || "management/openldap".equals(path) || "management/entra".equals(path))) {
             event.forwardTo(DashboardView.class);
             return;
@@ -363,7 +372,7 @@ public class MainLayout extends AppLayout implements AfterNavigationObserver, Be
                 subNav.add(settingsSubNavs);
             } else if (currentRoute.startsWith("account")) {
                 subNav.add(accountSubNavs);
-            } else if (currentRoute.startsWith("management")) {
+            } else if (currentRoute.startsWith("management") || (ldapCatalog() && "reports/scheduled".equals(currentRoute))) {
                 subNav.add(managementSubNavs);
             } else if (currentRoute.startsWith("incidents")) {
                 subNav.add(incidentsSubNavs);
@@ -382,12 +391,16 @@ public class MainLayout extends AppLayout implements AfterNavigationObserver, Be
 
     }
 
+    private boolean ldapCatalog() {
+        return directoryProvider == DirectoryProvider.FREEIPA || directoryProvider == DirectoryProvider.OPENLDAP;
+    }
+
     private String getSectionKey(String currentRoute) {
         if (currentRoute.startsWith("settings")) {
             return "main_layout.settings";
         } else if (currentRoute.startsWith("account")) {
             return "main_layout.account";
-        } else if (currentRoute.startsWith("management")) {
+        } else if (currentRoute.startsWith("management") || (ldapCatalog() && "reports/scheduled".equals(currentRoute))) {
             return "main_layout.management";
         } else if (currentRoute.startsWith("incidents")) {
             return "main_layout.incidents";

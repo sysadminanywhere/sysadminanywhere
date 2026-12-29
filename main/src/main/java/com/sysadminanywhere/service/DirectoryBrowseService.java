@@ -69,11 +69,14 @@ public class DirectoryBrowseService {
 
     public static String directoryErrorKey(RuntimeException exception, String fallback) {
         if (exception instanceof ResourceAccessException) return "catalog.connection_lost";
-        if (exception instanceof HttpClientErrorException error) {
+        if (exception instanceof org.springframework.web.client.RestClientResponseException error) {
+            if (error.getStatusCode().is5xxServerError()) return "directory.unavailable";
             return switch (error.getStatusCode().value()) {
                 case 401 -> "catalog.session_expired";
                 case 403 -> "catalog.access_denied";
                 case 404 -> "catalog.missing";
+                case 409, 412 -> "catalog.changed";
+                case 408 -> "directory.unavailable";
                 case 429 -> "catalog.throttled";
                 default -> fallback;
             };
@@ -83,7 +86,11 @@ public class DirectoryBrowseService {
 
     public static String writeErrorKey(Exception exception, String fallback) {
         // A dropped response does not imply that the server rolled back a write.
-        if (exception instanceof ResourceAccessException) return "catalog.write_unconfirmed";
+        if (exception instanceof ResourceAccessException
+                || exception instanceof org.springframework.web.client.RestClientResponseException response
+                && (response.getStatusCode().is5xxServerError() || response.getStatusCode().value() == 408)) {
+            return "catalog.write_unconfirmed";
+        }
         if (exception instanceof HttpClientErrorException error) return directoryErrorKey(error, fallback);
         return fallback;
     }
@@ -103,9 +110,10 @@ public class DirectoryBrowseService {
 
         @Override
         public CatalogPage members(String group, URI next) {
-            var rows = client.members(provider, group).stream()
+            var values = client.members(provider, group);
+            var rows = values.stream().filter(value -> value != null && !value.isBlank())
                     .map(value -> new Entry(value, value, "", null)).toList();
-            return new CatalogPage(rows, null, false);
+            return new CatalogPage(rows, null, false, rows.size() != values.size());
         }
 
         @Override
