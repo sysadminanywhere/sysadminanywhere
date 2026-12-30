@@ -17,7 +17,7 @@ import org.vaadin.tatu.Tree;
 public class ContainerField extends CustomField<String> {
 
     private final TextField container = new TextField();
-    private final Button button = new Button("...");
+    private final Button button = new Button();
 
     private final LdapService ldapService;
     private final MessageSource messageSource;
@@ -30,7 +30,11 @@ public class ContainerField extends CustomField<String> {
         this.localeService = localeService;
         setLabel(getMessage("container_field.label"));
 
-        this.container.setReadOnly(true);
+        container.setAriaLabel(getMessage("container_field.label"));
+        container.setReadOnly(true);
+        button.setText(getMessage("container_field.select"));
+        button.setAriaLabel(getMessage("container_field.choose"));
+        button.getElement().setAttribute("aria-haspopup", "dialog");
 
         HorizontalLayout layout = new HorizontalLayout(container, button);
         layout.setFlexGrow(1, container);
@@ -68,6 +72,7 @@ public class ContainerField extends CustomField<String> {
 
         Containers containers = ldapService.getContainers();
         tree.setItems(containers.getRootContainers(), containers::getChildContainers);
+        tree.getElement().setAttribute("aria-label", getMessage("container_field.dialog_title"));
         tree.setHeightFull();
 
         dialog.add(tree);

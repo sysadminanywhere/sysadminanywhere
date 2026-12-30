@@ -2,6 +2,7 @@ package com.sysadminanywhere.directory.controller;
 
 import com.sysadminanywhere.common.PageResponse;
 import com.sysadminanywhere.common.directory.model.PrinterEntry;
+import com.sysadminanywhere.common.directory.dto.PrinterMetadata;
 import com.sysadminanywhere.directory.service.PrintersService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -22,6 +23,14 @@ import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
 class PrintersControllerTest {
+
+    @Test
+    void updatesPrinterMetadataByDistinguishedName() throws Exception {
+        String dn = "CN=Lab printer,OU=Test,DC=example,DC=com";
+        var metadata = new PrinterMetadata(null, "Second floor");
+        assertEquals(HttpStatus.NO_CONTENT, printersController.updateMetadata(dn, metadata).getStatusCode());
+        verify(printersService).updateMetadata(dn, metadata);
+    }
 
     @Mock
     private PrintersService printersService;

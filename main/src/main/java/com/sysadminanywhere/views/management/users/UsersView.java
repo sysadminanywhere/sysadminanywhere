@@ -4,13 +4,17 @@ import com.sysadminanywhere.common.directory.model.UserEntry;
 import com.sysadminanywhere.common.directory.model.GroupEntry;
 import com.sysadminanywhere.common.directory.dto.BulkOperationResult;
 import com.sysadminanywhere.control.MenuControl;
-import com.sysadminanywhere.control.MobileFiltersToggle;
+import com.sysadminanywhere.security.UiAuthorization;
 import com.sysadminanywhere.domain.MenuHelper;
 import com.sysadminanywhere.model.Settings;
 import com.sysadminanywhere.security.AuthenticatedUser;
 import com.sysadminanywhere.service.LocaleService;
 import com.sysadminanywhere.service.SettingsService;
 import com.sysadminanywhere.service.UsersService;
+import com.sysadminanywhere.service.DirectoryBrowseService;
+import com.sysadminanywhere.views.management.CatalogListController;
+import com.sysadminanywhere.views.management.DirectoryList;
+import com.sysadminanywhere.views.management.DirectoryReturn;
 import com.sysadminanywhere.service.GroupsService;
 import com.vaadin.flow.component.Component;
 import com.vaadin.flow.component.button.Button;
@@ -19,27 +23,22 @@ import com.vaadin.flow.component.button.ButtonVariant;
 import com.vaadin.flow.component.dependency.Uses;
 import com.vaadin.flow.component.dialog.Dialog;
 import com.vaadin.flow.component.grid.Grid;
-import com.vaadin.flow.component.grid.GridVariant;
 import com.vaadin.flow.component.html.Div;
 import com.vaadin.flow.component.html.H3;
 import com.vaadin.flow.component.html.Paragraph;
 import com.vaadin.flow.component.html.Span;
 import com.vaadin.flow.component.icon.Icon;
-import com.vaadin.flow.component.icon.SvgIcon;
 import com.vaadin.flow.component.menubar.MenuBar;
 import com.vaadin.flow.component.contextmenu.MenuItem;
 import com.vaadin.flow.component.notification.Notification;
 import com.vaadin.flow.component.notification.NotificationVariant;
-import com.vaadin.flow.component.orderedlayout.FlexComponent;
-import com.vaadin.flow.component.orderedlayout.HorizontalLayout;
-import com.vaadin.flow.component.orderedlayout.VerticalLayout;
-import com.vaadin.flow.component.textfield.TextField;
 import com.vaadin.flow.component.upload.Upload;
-import com.vaadin.flow.data.renderer.ComponentRenderer;
 import com.vaadin.flow.router.HasDynamicTitle;
+import com.vaadin.flow.router.BeforeEnterEvent;
+import com.vaadin.flow.router.BeforeEnterObserver;
 import com.vaadin.flow.router.Route;
+import com.vaadin.flow.router.RouteAlias;
 import com.vaadin.flow.spring.data.VaadinSpringDataHelpers;
-import com.vaadin.flow.theme.lumo.LumoUtility;
 import jakarta.annotation.security.RolesAllowed;
 import org.springframework.context.MessageSource;
 import org.springframework.data.domain.PageRequest;
@@ -48,15 +47,20 @@ import java.util.List;
 
 
 @RolesAllowed({"ADMIN", "READER"})
-@Route(value = "management/users")
+@Route(UsersView.ROUTE)
+@RouteAlias("management/entra")
+@RouteAlias("management/freeipa")
+@RouteAlias("management/openldap")
 @Uses(Icon.class)
 @Uses(Upload.class)
-public class UsersView extends Div implements MenuControl, HasDynamicTitle {
+public class UsersView extends Div implements MenuControl, HasDynamicTitle, BeforeEnterObserver {
+    public static final String ROUTE = "management/users";
 
     private final Span directoryError = new Span();
     private Grid<UserEntry> grid;
 
     private final Filters filters;
+    private String appliedFilter = "";
     private final UsersService usersService;
     private final GroupsService groupsService;
     private final MessageSource messageSource;
@@ -64,27 +68,36 @@ public class UsersView extends Div implements MenuControl, HasDynamicTitle {
 
     private final AuthenticatedUser authenticatedUser;
     private final SettingsService settingsService;
+    private final DirectoryBrowseService browsing;
+    private final CatalogListController catalog;
 
     private Settings settings;
 
-    public UsersView(UsersService usersService, GroupsService groupsService, AuthenticatedUser authenticatedUser, SettingsService settingsService, MessageSource messageSource, LocaleService localeService) {
+    public UsersView(UsersService usersService, GroupsService groupsService, AuthenticatedUser authenticatedUser,
+                     SettingsService settingsService, MessageSource messageSource, LocaleService localeService,
+                     DirectoryBrowseService browsing) {
         this.usersService = usersService;
         this.groupsService = groupsService;
         this.settingsService = settingsService;
         this.authenticatedUser = authenticatedUser;
         this.messageSource = messageSource;
         this.localeService = localeService;
+        this.browsing = browsing;
 
         setSizeFull();
         addClassNames("gridwith-filters-view");
 
+        if (browsing.catalog() != null) {
+            catalog = new CatalogListController(false, browsing.catalog(), authenticatedUser, messageSource, localeService);
+            filters = null;
+            return;
+        }
+        catalog = null;
         filters = new Filters(() -> refreshGrid(), usersService, authenticatedUser, settingsService, messageSource, localeService);
-        directoryError.setText(getMessage("directory.unavailable"));
+        filters.enableFieldSearch();
         directoryError.addClassName("directory-load-error");
         directoryError.setVisible(false);
-        VerticalLayout layout = new VerticalLayout(createMobileFilters(), filters, directoryError, createGrid());
-        layout.setSizeFull();
-        add(layout);
+        add(new DirectoryList(getMessage("common.filters"), filters, directoryError, createGrid()));
     }
 
     private String getMessage(String key) {
@@ -95,18 +108,38 @@ public class UsersView extends Div implements MenuControl, HasDynamicTitle {
         return messageSource.getMessage(key, arguments, localeService.getCurrentLocale());
     }
 
-    private MobileFiltersToggle createMobileFilters() {
-        return new MobileFiltersToggle(getMessage("common.filters"), filters);
+    @Override
+    public void beforeEnter(BeforeEnterEvent event) {
+        if (catalog == null) {
+            var state = DirectoryReturn.find(event.getLocation().getQueryParameters(), "AD", ROUTE);
+            if (state != null) {
+                appliedFilter = state.query();
+                filters.nameField().setValue(state.draft());
+                filters.availability.setValue(state.availability());
+                filters.setAiFilter(state.aiFilter());
+                state.restoreSort(grid);
+                grid.addAttachListener(attach -> {
+                    grid.getLazyDataView().setItemCountEstimate(state.position() + 2 * grid.getPageSize());
+                    state.focus(grid, state.position());
+                });
+            }
+            return;
+        }
+        removeAll();
+        add(catalog.content(event.getLocation().getQueryParameters()));
     }
 
     @Override
     public MenuBar getMenu() {
+        if (catalog != null) return catalog.menu();
         MenuBar menuBar = new MenuBar();
+        menuBar.setI18n(new MenuBar.MenuBarI18n().setMoreOptions(getMessage("common.more_options")));
 
         MenuHelper.createIconItem(menuBar, "/icons/refresh.svg", getMessage("common.refresh"), menuItemClickEvent -> {
             refreshGrid();
         });
 
+        if (!UiAuthorization.isAdmin()) return menuBar;
         MenuHelper.createIconItem(menuBar, "/icons/plus.svg", getMessage("common.new"), event -> {
             addDialog(this::refreshGrid).open();
         });
@@ -115,8 +148,7 @@ public class UsersView extends Div implements MenuControl, HasDynamicTitle {
             importDialog(this::refreshGrid).open();
         });
 
-        MenuItem actions = menuBar.addItem("⋯");
-        actions.getElement().setAttribute("aria-label", getMessage("common.actions"));
+        MenuItem actions = menuBar.addItem(getMessage("common.actions"));
         actions.getSubMenu().addItem(getMessage("users_view.bulk_enable"), event -> confirmBulkAccountState(false));
         actions.getSubMenu().addItem(getMessage("users_view.bulk_disable"), event -> confirmBulkAccountState(true));
         actions.getSubMenu().addItem(getMessage("bulk.add_to_group"), event -> confirmBulkGroupMembership(false));
@@ -134,7 +166,7 @@ public class UsersView extends Div implements MenuControl, HasDynamicTitle {
         return new ImportUserDialog(usersService, messageSource, localeService, onSearch);
     }
 
-    public static class Filters extends Div {
+    public static class Filters extends DirectoryList.Filters {
 
         private final UsersService usersService;
         private final MessageSource messageSource;
@@ -145,45 +177,29 @@ public class UsersView extends Div implements MenuControl, HasDynamicTitle {
 
         private Settings settings;
 
-        private final TextField cn;
         private final ComboBox<String> availability;
 
         public Filters(Runnable onSearch, UsersService usersService, AuthenticatedUser authenticatedUser, SettingsService settingsService, MessageSource messageSource, LocaleService localeService) {
+            super(messageSource.getMessage("common.cn", null, localeService.getCurrentLocale()),
+                    messageSource.getMessage("common.reset", null, localeService.getCurrentLocale()),
+                    messageSource.getMessage("common.search", null, localeService.getCurrentLocale()), onSearch);
             this.usersService = usersService;
             this.settingsService = settingsService;
             this.authenticatedUser = authenticatedUser;
             this.messageSource = messageSource;
             this.localeService = localeService;
 
-            this.cn = new TextField(getMessage("common.cn"));
             this.availability = new ComboBox<>(getMessage("common.filters"));
-
-            setWidthFull();
-            addClassName("filter-layout");
-            addClassNames(LumoUtility.Padding.Horizontal.LARGE, LumoUtility.Padding.Vertical.MEDIUM,
-                    LumoUtility.BoxSizing.BORDER);
-
-            // Action buttons
-            Button resetBtn = new Button(getMessage("common.reset"));
-            resetBtn.addThemeVariants(ButtonVariant.LUMO_TERTIARY);
-            resetBtn.addClickListener(e -> {
-                cn.clear();
-                availability.setValue(getMessage("common.all"));
-                setAiFilter(null);
-                onSearch.run();
-            });
-            Button searchBtn = new Button(getMessage("common.search"));
-            searchBtn.addThemeVariants(ButtonVariant.LUMO_PRIMARY);
-            searchBtn.addClickListener(e -> onSearch.run());
-
-            Div actions = new Div(resetBtn, searchBtn);
-            actions.addClassName(LumoUtility.Gap.SMALL);
-            actions.addClassName("actions");
-
             availability.setItems(getMessage("common.all"), getMessage("common.disabled"), getMessage("common.locked"), getMessage("common.expired"), getMessage("common.never_expires"));
             availability.setValue(getMessage("common.all"));
 
-            add(cn, availability, actions);
+            addFilter(availability);
+        }
+
+        @Override
+        protected void resetAdditionalFilters() {
+            availability.setValue(getMessage("common.all"));
+            setAiFilter(null);
         }
 
         private String aiFilter;
@@ -225,51 +241,53 @@ public class UsersView extends Div implements MenuControl, HasDynamicTitle {
 
     private Component createGrid() {
         grid = new Grid<>(UserEntry.class, false);
-        grid.setSelectionMode(com.sysadminanywhere.security.UiAuthorization.isAdmin()
-                ? Grid.SelectionMode.MULTI : Grid.SelectionMode.NONE);
-        grid.addThemeVariants(GridVariant.LUMO_ROW_STRIPES);
+        DirectoryList.configureSelection(grid);
+        DirectoryList.enableKeyboardOpen(grid);
+        DirectoryList.configureGrid(grid, false, getMessage("common.cn"), UserEntry::getCn, UserEntry::isDisabled);
+        grid.addColumn(row -> DirectoryList.valueOrUnknown(row.getDescription(), getMessage("catalog.unknown")))
+                .setKey("description").setSortProperty("description").setHeader(getMessage("common.description")).setAutoWidth(true);
 
-        grid.addColumn(new ComponentRenderer<>(user -> {
-            HorizontalLayout layout = new HorizontalLayout();
-            layout.setAlignItems(FlexComponent.Alignment.CENTER);
-
-            SvgIcon icon = new SvgIcon("icons/user.svg");
-            icon.addClassName(user.isDisabled() ? "disabled-object-icon" : "enabled-object-icon");
-
-            Span text = new Span(user.getCn());
-
-            layout.add(icon, text);
-            layout.setSpacing(true);
-            return layout;
-        })).setHeader(getMessage("common.cn")).setAutoWidth(true);
-
-        grid.addColumn("description").setHeader(getMessage("common.description")).setAutoWidth(true);
-
+        var positions = new java.util.WeakHashMap<UserEntry, Integer>();
         grid.addItemClickListener(item -> {
-            grid.getUI().ifPresent(ui ->
-                    ui.navigate("management/users/" + item.getItem().getCn() + "/details"));
+            grid.getUI().ifPresent(ui -> {
+                String name = item.getItem().getCn();
+                String key = DirectoryReturn.capture(grid, "AD", ROUTE, appliedFilter, filters.nameField().getValue(),
+                        filters.availability.getValue(), filters.aiFilter,
+                        positions.getOrDefault(item.getItem(), 0), name).remember(ui);
+                String segment = org.springframework.web.util.UriUtils.encodePathSegment(name, java.nio.charset.StandardCharsets.UTF_8);
+                ui.navigate(ROUTE + "/" + segment + "/details", DirectoryReturn.listParameters(key));
+            });
         });
 
         grid.setItems(query -> {
             try {
-                var page = usersService.getAllOrThrow(
-                PageRequest.of(query.getPage(), query.getPageSize(), VaadinSpringDataHelpers.toSpringDataSort(query)),
-                filters.getFilters(), "cn", "description", "distinguishedName", "userAccountControl", "pwdLastSet");
-                directoryError.setVisible(false);
-                return page.stream();
+                var page = browsing.activeDirectory().users(
+                        PageRequest.of(query.getPage(), query.getPageSize(), VaadinSpringDataHelpers.toSpringDataSort(query)),
+                        appliedFilter);
+                var rows = DirectoryList.identified(page.getContent(), UserEntry::getCn);
+                DirectoryList.feedback(directoryError, DirectoryList.resultMessage(
+                        query.getOffset() == 0 && rows.isEmpty(), false, false,
+                        rows.size() != page.getNumberOfElements(), this::getMessage), false);
+                for (int i = 0; i < rows.size(); i++) positions.put(rows.get(i), query.getOffset() + i);
+                return rows.stream();
             } catch (RuntimeException exception) {
-            org.slf4j.LoggerFactory.getLogger(getClass()).warn("Directory load failed", exception);
-                directoryError.setVisible(true);
+                org.slf4j.LoggerFactory.getLogger(getClass()).warn("Directory load failed", exception);
+                DirectoryList.feedback(directoryError, getMessage(
+                        DirectoryBrowseService.directoryErrorKey(exception, "directory.unavailable")), true);
                 return java.util.stream.Stream.empty();
             }
         });
-        grid.addThemeVariants(GridVariant.LUMO_NO_BORDER);
-        grid.addClassNames(LumoUtility.Border.TOP, LumoUtility.BorderColor.CONTRAST_10);
 
         return grid;
     }
 
     private void refreshGrid() {
+        String query = filters.getFilters();
+        if (!query.equals(appliedFilter)) {
+            grid.deselectAll();
+            appliedFilter = query;
+            grid.scrollToStart();
+        }
         grid.getDataProvider().refreshAll();
     }
 
@@ -385,6 +403,7 @@ public class UsersView extends Div implements MenuControl, HasDynamicTitle {
     }
 
     public String getPageTitle() {
+        if (catalog != null && catalog.showingCard()) return getMessage("user_details_view.title");
         return getMessage("users_view.title");
     }
 

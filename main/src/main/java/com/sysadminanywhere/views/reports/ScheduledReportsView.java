@@ -190,9 +190,17 @@ public class ScheduledReportsView extends VerticalLayout implements HasDynamicTi
     }
 
     private ScheduledReportConfig newConfig(String entry, String reportId, ReportParameters parameters) {
-        var config = new ScheduledReportConfig(null, true, entry, reportId, "DAILY", 8, 0, "CSV", "");
+        var config = new ScheduledReportConfig(null, true, entry, service.isCatalog() ? "catalog" : reportId, "DAILY", 8, 0, "CSV", "");
         config.setParameters(parameters);
         return config;
+    }
+
+    private List<ReportItem> templates(String entry) {
+        if (!service.isCatalog()) return reports.templates(entry);
+        var list = new ReportItem("catalog", "main_layout." + entry, "", "", null, null);
+        return "groups".equals(entry)
+                ? List.of(list, new ReportItem("membership", "catalog.membership_report", "", "", null, null))
+                : List.of(list);
     }
 
     private void openEditor(ScheduledReportConfig source) {
@@ -212,7 +220,8 @@ public class ScheduledReportsView extends VerticalLayout implements HasDynamicTi
         name.setWidthFull();
         name.setValue(source.getName() == null ? "" : source.getName());
         ComboBox<String> entry = new ComboBox<>(message("scheduled_reports_view.entry"));
-        entry.setItems("users", "computers", "groups", "printers", "contacts");
+        if (service.isCatalog()) entry.setItems("users", "groups");
+        else entry.setItems("users", "computers", "groups", "printers", "contacts");
         entry.setValue(value.getEntry());
         ComboBox<ReportItem> report = new ComboBox<>(message("scheduled_reports_view.report"));
         report.setItemLabelGenerator(item -> message(item.getName()));
@@ -223,9 +232,12 @@ public class ScheduledReportsView extends VerticalLayout implements HasDynamicTi
         });
         entry.addValueChangeListener(event -> {
             report.clear();
-            report.setItems(reports.templates(event.getValue()));
+            if (event.getValue() == null) return;
+            var choices = templates(event.getValue());
+            report.setItems(choices);
+            if (service.isCatalog()) report.setValue(choices.get(0));
         });
-        List<ReportItem> templates = reports.templates(value.getEntry());
+        List<ReportItem> templates = templates(value.getEntry());
         report.setItems(templates);
         templates.stream().filter(item -> item.getId().equalsIgnoreCase(value.getReportId())).findFirst()
                 .ifPresent(report::setValue);
@@ -252,9 +264,9 @@ public class ScheduledReportsView extends VerticalLayout implements HasDynamicTi
         IntegerField minute = new IntegerField(message("scheduled_reports_view.minute"));
         minute.setMin(0); minute.setMax(59); minute.setValue(value.getMinute());
         ComboBox<String> format = new ComboBox<>(message("scheduled_reports_view.format"));
-        format.setItems(custom ? List.of("CSV") : List.of("PDF", "CSV"));
+        format.setItems(custom || service.isCatalog() ? List.of("CSV") : List.of("PDF", "CSV"));
         format.setValue(value.getFormat());
-        format.setReadOnly(custom);
+        format.setReadOnly(custom || service.isCatalog());
         TextField recipients = new TextField(message("scheduled_reports_view.recipients"));
         recipients.setWidthFull(); recipients.setValue(value.getRecipients() == null ? "" : value.getRecipients());
         recipients.setHelperText("email1@example.com, email2@example.com");
@@ -283,7 +295,7 @@ public class ScheduledReportsView extends VerticalLayout implements HasDynamicTi
                 if (!custom) {
                     value.setEntry(entry.getValue());
                     value.setReportId(report.getValue().getId());
-                    value.setParameters(parameters.values());
+                    value.setParameters(service.isCatalog() ? null : parameters.values());
                 }
                 value.setFrequency(frequency.getValue());
                 if (value.weekly() && day.isEmpty()) {

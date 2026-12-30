@@ -1,7 +1,9 @@
 package com.sysadminanywhere.control;
 
+import com.vaadin.flow.component.notification.Notification;
 import com.sysadminanywhere.common.directory.dto.EntryDto;
 import com.sysadminanywhere.domain.ADHelper;
+import com.sysadminanywhere.domain.SearchScope;
 import com.sysadminanywhere.model.GroupItem;
 import com.sysadminanywhere.service.LdapService;
 import com.sysadminanywhere.service.LocaleService;
@@ -59,9 +61,25 @@ public class MemberOf extends Composite<Div> implements HasComponents, HasSize {
         this.ldapService = ldapService;
 
         List<EntryDto> list = this.ldapService.search("(cn=" + cn + ")");
-        listMemberOf.clear();
+        display(list);
+    }
 
-        if (!list.isEmpty()) {
+    private void reloadMembership() {
+        Notification.show(getMessage("directory.membership_unconfirmed"), 10000, Notification.Position.MIDDLE);
+        updateByDn(ldapService, entry.getDn());
+    }
+
+    public void updateByDn(LdapService ldapService, String dn) {
+        this.ldapService = ldapService;
+        display(dn == null || dn.isBlank() ? List.of() : ldapService.search(dn, "(objectClass=*)", SearchScope.OBJECT));
+    }
+
+    private void display(List<EntryDto> list) {
+        listMemberOf.clear();
+        entry = null;
+        listMemberOf.setItems(List.<GroupItem>of());
+        plusButton.setEnabled(list != null && !list.isEmpty());
+        if (list != null && !list.isEmpty()) {
             entry = list.get(0);
             Object attribute = entry.getAttributes().get("memberof");
 
@@ -74,8 +92,8 @@ public class MemberOf extends Composite<Div> implements HasComponents, HasSize {
             if (primaryGroupId != 0)
                 items.add(new GroupItem(ADHelper.getPrimaryGroup(primaryGroupId), ""));
 
-            if (attribute != null && attribute instanceof List) {
-                for (Object v : (List<Object>) attribute) {
+            if (attribute != null) {
+                for (Object v : attribute instanceof List<?> values ? values : List.of(attribute)) {
                     String value = v.toString();
                     String key = ADHelper.ExtractCN(value);
                     items.add(new GroupItem(key, value));
@@ -140,6 +158,8 @@ public class MemberOf extends Composite<Div> implements HasComponents, HasSize {
             if (result) {
                 items.remove(group);
                 listMemberOf.setItems(items);
+            } else {
+                reloadMembership();
             }
         });
 
@@ -165,8 +185,10 @@ public class MemberOf extends Composite<Div> implements HasComponents, HasSize {
                 items.add(new GroupItem(groups.getValue().getName(), groups.getValue().getDistinguishedName()));
                 listMemberOf.setItems(items);
                 minusButton.setEnabled(false);
-                dialog.close();
+            } else {
+                reloadMembership();
             }
+            dialog.close();
         });
         saveButton.setEnabled(false);
         saveButton.addThemeVariants(ButtonVariant.LUMO_PRIMARY);

@@ -81,7 +81,8 @@ public class ReportPreviewView extends VerticalLayout implements BeforeEnterObse
                 showResult(entry, template.getId(), applied, data, result);
             } catch (RuntimeException exception) {
                 log.warn("Unable to generate report {}/{}", entry, template.getId(), exception);
-                result.add(new Span(message("report_parameters.error")));
+                result.add(new Span(message(com.sysadminanywhere.service.DirectoryBrowseService
+                    .directoryErrorKey(exception, "report_parameters.error"))));
             }
         };
         Button apply = new Button(message("report_parameters.apply"), event -> run.run());
@@ -108,6 +109,10 @@ public class ReportPreviewView extends VerticalLayout implements BeforeEnterObse
         grid.setItems(rows).setIdentifierProvider(indexedRows::get);
         grid.setSizeFull();
 
+        if (data.incomplete()) {
+            result.add(new Span(message("catalog.partial_report")), grid);
+            return;
+        }
         StreamResource csvResource = new StreamResource(id + ".csv",
                 () -> new ByteArrayInputStream(reports.csv(data).getBytes(StandardCharsets.UTF_8)));
         csvResource.setContentType("text/csv; charset=UTF-8");

@@ -89,6 +89,13 @@ public class UsersService {
         return usersServiceClient.getByCN(cn);
     }
 
+    public boolean isVisibleAfterCreate(String parent, String cn, String account) {
+        String dn = "cn=" + javax.naming.ldap.Rdn.escapeValue(cn) + "," + parent;
+        var entries = ldapService.search(dn, "(objectClass=user)", com.sysadminanywhere.domain.SearchScope.OBJECT);
+        return entries != null && entries.size() == 1 && account != null && !account.isBlank()
+                && account.equalsIgnoreCase(LdapService.getDirectoryAttribute(entries.getFirst(), "samaccountname"));
+    }
+
     public UserEntry add(String distinguishedName,
                          UserEntry user,
                          String password,
@@ -104,6 +111,11 @@ public class UsersService {
                 user.getLastName(),
                 user.getInitials(),
                 password,
+                user.getSamAccountName(),
+                user.getCompany(),
+                user.getDepartment(),
+                user.getTitle(),
+                user.getDescription(),
                 isCannotChangePassword,
                 isPasswordNeverExpires,
                 isAccountDisabled,
@@ -154,6 +166,10 @@ public class UsersService {
 
     public String getDefaultContainer() {
         return ldapService.getUsersContainer();
+    }
+
+    public void unlock(UserEntry user) {
+        usersServiceClient.unlock(user.getDistinguishedName());
     }
 
     public void resetPassword(UserEntry user, String password) {

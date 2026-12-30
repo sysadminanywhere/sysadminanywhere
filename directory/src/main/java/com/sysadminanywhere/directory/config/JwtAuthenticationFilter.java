@@ -42,7 +42,8 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
             try {
                 var principal = jwtService.parseAndValidate(token);
-                if (principal.provider() != directoryProvider) {
+                if (principal.provider() != directoryProvider
+                        || (directoryProvider == DirectoryProvider.OPENLDAP && principal.entryId() == null)) {
                     response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
                     return;
                 }
@@ -67,7 +68,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                 );
 
                 // service-контекст понадобится для раздельных Vault/LDAP ключей
-                authentication.setDetails(principal.service());
+                authentication.setDetails(directoryProvider == DirectoryProvider.OPENLDAP ? principal : principal.service());
 
                 SecurityContextHolder.getContext().setAuthentication(authentication);
 

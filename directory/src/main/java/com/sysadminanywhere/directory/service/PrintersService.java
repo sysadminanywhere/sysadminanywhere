@@ -2,11 +2,13 @@ package com.sysadminanywhere.directory.service;
 
 import com.sysadminanywhere.common.directory.model.PrinterEntry;
 import com.sysadminanywhere.common.directory.dto.BulkOperationResult;
+import com.sysadminanywhere.common.directory.dto.PrinterMetadata;
 import lombok.Getter;
 import lombok.SneakyThrows;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.directory.api.ldap.model.entry.DefaultEntry;
 import org.apache.directory.api.ldap.model.entry.Entry;
+import org.apache.directory.api.ldap.model.exception.LdapException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
@@ -62,7 +64,8 @@ public class PrintersService {
      */
     public PrinterEntry getByCN(String cn) {
         try {
-            List<Entry> result = ldapService.search("(&(objectClass=printQueue)(cn=" + cn + "))");
+            List<Entry> result = ldapService.search("(&(objectClass=printQueue)(cn="
+                    + LdapService.escapeFilterValue(cn) + "))");
             Optional<Entry> entry = result.stream().findFirst();
 
             if (entry.isPresent()) {
@@ -91,6 +94,10 @@ public class PrintersService {
             log.error("Error deleting printer {}: {}", distinguishedName, e.getMessage());
             throw e;
         }
+    }
+
+    public void updateMetadata(String distinguishedName, PrinterMetadata metadata) throws LdapException {
+        ldapService.updatePrinterMetadata(distinguishedName, metadata);
     }
 
     public BulkOperationResult bulkDelete(List<String> distinguishedNames) {

@@ -14,6 +14,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.directory.api.ldap.model.exception.LdapException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
@@ -131,19 +132,7 @@ public class UsersController {
         try {
             validateAddUserDto(addUser);
 
-            UserEntry result = usersService.add(
-                    addUser.getDistinguishedName(),
-                    addUser.getCn(),
-                    addUser.getDisplayName(),
-                    addUser.getFirstName(),
-                    addUser.getLastName(),
-                    addUser.getInitials(),
-                    addUser.getPassword(),
-                    addUser.isCannotChangePassword(),
-                    addUser.isPasswordNeverExpires(),
-                    addUser.isAccountDisabled(),
-                    addUser.isMustChangePassword()
-            );
+            UserEntry result = usersService.add(addUser);
 
             log.info("User created: {}", addUser.getCn());
             return ResponseEntity.status(HttpStatus.CREATED).body(result);
@@ -152,6 +141,8 @@ public class UsersController {
             log.warn("Invalid user data: {}", e.getMessage());
             return ResponseEntity.badRequest().build();
 
+        } catch (org.springframework.web.server.ResponseStatusException e) {
+            return ResponseEntity.status(e.getStatusCode()).build();
         } catch (Exception e) {
             log.error("Error creating user", e);
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).build();
@@ -200,6 +191,14 @@ public class UsersController {
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
                     .body(Map.of("error", "Failed to delete user"));
         }
+    }
+
+    @PostMapping("/unlock")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<Void> unlock(@RequestParam @NotBlank String distinguishedName)
+            throws LdapException {
+        usersService.unlock(distinguishedName);
+        return ResponseEntity.noContent().build();
     }
 
     /**

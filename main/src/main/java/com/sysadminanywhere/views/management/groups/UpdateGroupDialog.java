@@ -4,8 +4,11 @@ import com.sysadminanywhere.common.directory.model.GroupEntry;
 import com.sysadminanywhere.service.GroupsService;
 import com.sysadminanywhere.service.LocaleService;
 import org.springframework.context.MessageSource;
+
+import java.util.Objects;
 import com.vaadin.flow.component.button.Button;
-import com.vaadin.flow.component.button.ButtonVariant;
+import com.sysadminanywhere.views.management.DirectoryEditor;
+import org.springframework.beans.BeanUtils;
 import com.vaadin.flow.component.dialog.Dialog;
 import com.vaadin.flow.component.formlayout.FormLayout;
 import com.vaadin.flow.component.notification.Notification;
@@ -25,35 +28,31 @@ public class UpdateGroupDialog extends Dialog {
         this.messageSource = messageSource;
         this.localeService = localeService;
 
-        setHeaderTitle(getMessage("update_group_dialog.title"));
-        setWidth("min(800px, calc(100vw - 32px))");
-
         FormLayout formLayout = new FormLayout();
 
         TextField txtDescription = new TextField(getMessage("update_group_dialog.description"));
-        txtDescription.setValue(group.getDescription());
+        txtDescription.setValue(Objects.toString(group.getDescription(), ""));
         formLayout.setColspan(txtDescription, 2);
 
         formLayout.add(txtDescription);
         add(formLayout);
 
-        com.vaadin.flow.component.html.Span saveError = new com.vaadin.flow.component.html.Span();
-        saveError.addClassName("dialog-save-error");
-        saveError.setVisible(false);
-        add(saveError);
+        var saveError = DirectoryEditor.configure(this, true, group.getCn(), this::getMessage);
 
         Button saveButton = new com.vaadin.flow.component.button.Button(getMessage("common.save"), e -> {
-            GroupEntry entry = group;
+            var entry = new GroupEntry();
+            BeanUtils.copyProperties(group, entry);
             entry.setDescription(txtDescription.getValue());
 
             try {
                 groupsService.update(entry);
+                BeanUtils.copyProperties(entry, group);
                 updateView.run();
 
                 Notification notification = Notification.show(getMessage("update_group_dialog.group_updated"));
                 notification.addThemeVariants(NotificationVariant.LUMO_SUCCESS);
             } catch (Exception ex) {
-                saveError.setText(ex.getMessage() == null ? getMessage("common.error") : ex.getMessage());
+                saveError.setText(DirectoryEditor.saveErrorMessage(ex, this::getMessage));
                 saveError.setVisible(true);
                 return;
             }
@@ -61,13 +60,7 @@ public class UpdateGroupDialog extends Dialog {
             close();
         });
 
-        saveButton.addThemeVariants(ButtonVariant.LUMO_PRIMARY);
-
-        com.vaadin.flow.component.button.Button cancelButton = new Button(getMessage("common.cancel"), e -> close());
-
-        getFooter().add(cancelButton);
-        getFooter().add(saveButton);
-
+        DirectoryEditor.footer(this, saveButton, this::getMessage);
     }
 
     private String getMessage(String key) {

@@ -19,6 +19,9 @@ import com.sysadminanywhere.model.Entry;
 import lombok.SneakyThrows;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.cache.annotation.Cacheable;
+import com.sysadminanywhere.common.directory.dto.AdOrganizationalUnitRequest;
+import com.sysadminanywhere.common.directory.dto.AdOrganizationalUnitDescription;
+import com.sysadminanywhere.common.directory.dto.AdOrganizationalUnitLocation;
 import org.springframework.data.domain.*;
 import org.springframework.stereotype.Service;
 
@@ -228,7 +231,23 @@ public class LdapService {
         return false;
     }
 
-    @Cacheable(value = "containers")
+    public void createOrganizationalUnit(AdOrganizationalUnitRequest request) {
+        ldapServiceClient.createOrganizationalUnit(request);
+    }
+
+    public void updateOrganizationalUnitDescription(String distinguishedName, String description) {
+        ldapServiceClient.updateOrganizationalUnitDescription(distinguishedName,
+                new AdOrganizationalUnitDescription(description));
+    }
+
+    public String relocateOrganizationalUnit(String distinguishedName, AdOrganizationalUnitLocation location) {
+        return ldapServiceClient.relocateOrganizationalUnit(distinguishedName, location);
+    }
+
+    public void deleteEmptyOrganizationalUnit(String distinguishedName) {
+        ldapServiceClient.deleteEmptyOrganizationalUnit(distinguishedName);
+    }
+
     public Containers getContainers() {
         Containers containers = new Containers();
 
@@ -273,17 +292,12 @@ public class LdapService {
     }
 
     public Page<AuditDto> getAudit(Pageable pageable, Map<String, String> filters) {
-        try {
-            PageResponse<AuditDto> response = ldapServiceClient.getAudit(
-                pageable.getPageNumber(),
-                pageable.getPageSize(),
-                pageable.getSort().toString(),
-                filters
-            ).getBody();
-            return new PageImpl<>(response.content(), PageRequest.of(response.page(), response.size()), response.totalElements());
-        } catch (Exception e) {
-            return new PageImpl<>(new ArrayList<>(), pageable, 0);
+        var response = ldapServiceClient.getAudit(pageable.getPageNumber(), pageable.getPageSize(),
+                pageable.getSort().toString(), filters).getBody();
+        if (response == null || response.content() == null) {
+            throw new org.springframework.web.client.RestClientException("Missing audit response");
         }
+        return new PageImpl<>(response.content(), pageable, response.totalElements());
     }
 
     public List<AuditDto> getAuditList(Map<String, String> filters) {
@@ -311,12 +325,9 @@ public class LdapService {
     }
 
     public List<ChangeJournalDto> getChangeHistory(Map<String, String> filters) {
-        try {
-            List<ChangeJournalDto> result = ldapServiceClient.getChangeHistory(filters).getBody();
-            return result == null ? new ArrayList<>() : result;
-        } catch (Exception exception) {
-            return new ArrayList<>();
-        }
+        var result = ldapServiceClient.getChangeHistory(filters).getBody();
+        if (result == null) throw new org.springframework.web.client.RestClientException("Missing change history");
+        return result;
     }
 
     public DomainHealthDto getDomainHealth() {

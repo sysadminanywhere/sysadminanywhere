@@ -1,5 +1,6 @@
 package com.sysadminanywhere.views.management.groups;
 
+import com.sysadminanywhere.views.management.DirectoryEditor;
 import com.sysadminanywhere.common.directory.model.GroupEntry;
 import com.sysadminanywhere.common.directory.model.GroupScope;
 import com.sysadminanywhere.control.ContainerField;
@@ -61,6 +62,7 @@ public class AddGroupDialog extends Dialog {
 
         com.vaadin.flow.component.html.Span saveError = new com.vaadin.flow.component.html.Span();
         saveError.addClassName("dialog-save-error");
+        saveError.getElement().setAttribute("role", "alert");
         saveError.setVisible(false);
         add(saveError);
 
@@ -91,7 +93,7 @@ public class AddGroupDialog extends Dialog {
                 Notification notification = Notification.show(getMessage("add_group_dialog.group_added"));
                 notification.addThemeVariants(NotificationVariant.LUMO_SUCCESS);
             } catch (Exception ex) {
-                saveError.setText(ex.getMessage() == null ? getMessage("common.error") : ex.getMessage());
+                saveError.setText(DirectoryEditor.saveErrorMessage(ex, this::getMessage));
                 saveError.setVisible(true);
                 return;
             }

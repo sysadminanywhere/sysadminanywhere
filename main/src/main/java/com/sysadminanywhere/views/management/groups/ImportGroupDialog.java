@@ -16,7 +16,8 @@ import com.vaadin.flow.component.grid.GridVariant;
 import com.vaadin.flow.component.notification.Notification;
 import com.vaadin.flow.component.notification.NotificationVariant;
 import com.vaadin.flow.component.orderedlayout.VerticalLayout;
-import com.vaadin.flow.component.upload.Upload;
+import com.sysadminanywhere.views.management.DirectoryImport;
+import com.sysadminanywhere.views.management.ImportRollback;
 import com.vaadin.flow.component.upload.receivers.MultiFileMemoryBuffer;
 import org.apache.commons.csv.CSVFormat;
 import org.apache.commons.csv.CSVParser;
@@ -39,7 +40,7 @@ public class ImportGroupDialog extends Dialog {
     private final List<PreviewRow> previewRows = new ArrayList<>();
     private List<CSVRecord> records = List.of();
     private Map<String, Integer> headers;
-    private final List<String> importedDistinguishedNames = new ArrayList<>();
+    private final ImportRollback rollback = new ImportRollback();
 
     public ImportGroupDialog(GroupsService groupsService, MessageSource messageSource, LocaleService localeService, Runnable onSearch) {
         this.groupsService = groupsService;
@@ -61,8 +62,11 @@ public class ImportGroupDialog extends Dialog {
         importButton.addThemeVariants(ButtonVariant.LUMO_PRIMARY);
         importButton.setEnabled(false);
         MultiFileMemoryBuffer buffer = new MultiFileMemoryBuffer();
-        Upload upload = new Upload(buffer);
-        upload.setAcceptedFileTypes("text/csv", ".csv", ".xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+        var upload = DirectoryImport.upload(buffer, previewGrid, importButton, this::message, () -> {
+            records = java.util.List.of();
+            headers = null;
+            previewRows.clear();
+        });
         upload.addSucceededListener(event -> parse(buffer, event.getFileName(), importButton));
         form.add(container, upload);
 
@@ -78,18 +82,27 @@ public class ImportGroupDialog extends Dialog {
         content.setWidthFull();
         add(content);
 
-        importButton.addClickListener(event -> importRows(container, rollbackButton));
+        importButton.addClickListener(event -> {
+            importButton.setEnabled(false);
+            importRows(container, rollbackButton);
+        });
         rollbackButton.addClickListener(event -> {
             ConfirmDialog confirm = new ConfirmDialog();
             confirm.setHeader(message("import_group_dialog.rollback"));
-            confirm.setText(message("import_group_dialog.rollback_confirm", importedDistinguishedNames.size()));
+            confirm.setText(message("import_group_dialog.rollback_confirm", rollback.size()));
             confirm.setCancelable(true);
+            confirm.setCancelText(message("common.cancel"));
             confirm.setConfirmText(message("import_group_dialog.rollback"));
             confirm.addConfirmListener(ignored -> {
-                importedDistinguishedNames.reversed().forEach(groupsService::delete);
-                importedDistinguishedNames.clear();
-                rollbackButton.setEnabled(false);
-                Notification.show(message("import_group_dialog.rollback_done"));
+                rollback.rollback(name -> {
+                    var current = groupsService.getByCN(name);
+                    return current == null ? null : new ImportRollback.Identity(
+                            current.getDistinguishedName(), current.getObjectGUID());
+                }, groupsService::delete);
+                previewGrid.getDataProvider().refreshAll();
+                rollbackButton.setEnabled(rollback.size() > 0);
+                Notification.show(rollback.size() == 0 ? message("import_group_dialog.rollback_done")
+                        : message("directory_import.rollback_pending", rollback.size()));
                 onSearch.run();
             });
             confirm.open();
@@ -109,7 +122,7 @@ public class ImportGroupDialog extends Dialog {
             for (CSVRecord record : records) {
                 String error = validate(record);
                 previewRows.add(new PreviewRow(record.getRecordNumber(), value(record, "name"),
-                        error == null ? "Ready" : "Invalid", error));
+                        message(error == null ? "directory_import.ready" : "directory_import.invalid"), error));
             }
             previewGrid.setItems(previewRows);
             previewGrid.setVisible(true);
@@ -121,15 +134,15 @@ public class ImportGroupDialog extends Dialog {
 
     private String validate(CSVRecord record) {
         for (String column : List.of("name", "scope", "type")) {
-            if (!hasValue(record, column)) return "Missing or empty column: " + column;
+            if (!hasValue(record, column)) return message("directory_import.missing", column);
         }
         try {
             GroupScope.valueOf(value(record, "scope"));
         } catch (IllegalArgumentException exception) {
-            return "Scope must be Local, Global or Universal";
+            return message("directory_import.scope");
         }
         if (!value(record, "type").equalsIgnoreCase("security") && !value(record, "type").equalsIgnoreCase("distribution")) {
-            return "Type must be Security or Distribution";
+            return message("directory_import.type");
         }
         return null;
     }
@@ -143,22 +156,25 @@ public class ImportGroupDialog extends Dialog {
                 GroupEntry group = new GroupEntry();
                 group.setCn(value(record, "name"));
                 group.setDescription(value(record, "description"));
-                groupsService.add(container.getValue(), group, GroupScope.valueOf(value(record, "scope")),
+                GroupEntry created = groupsService.add(container.getValue(), group, GroupScope.valueOf(value(record, "scope")),
                         value(record, "type").equalsIgnoreCase("security"));
-                GroupEntry created = groupsService.getByCN(value(record, "name"));
-                if (created != null && created.getDistinguishedName() != null) importedDistinguishedNames.add(created.getDistinguishedName());
-                if (row != null) row.status("Imported");
+                rollback.record(group.getCn(), created.getDistinguishedName(), created.getObjectGUID(),
+                        () -> row.status(message("directory_import.rolled_back")));
+                if (row != null) row.status(message("directory_import.imported"));
                 imported++;
             } catch (Exception exception) {
                 failed++;
-                if (row != null) { row.status("Error"); row.error(exception.getMessage() == null ? "Import failed" : exception.getMessage()); }
+                if (row != null) {
+                    row.status(message("common.error"));
+                    row.error(message(ImportRollback.failureKey(exception)));
+                }
             }
         }
         previewGrid.getDataProvider().refreshAll();
         Notification notification = Notification.show(message("import_group_dialog.result", imported, failed));
         notification.addThemeVariants(failed == 0 ? NotificationVariant.LUMO_SUCCESS : NotificationVariant.LUMO_CONTRAST);
+        rollbackButton.setEnabled(rollback.size() > 0);
         onSearch.run();
-        rollbackButton.setEnabled(!importedDistinguishedNames.isEmpty());
     }
 
     private boolean hasValue(CSVRecord record, String key) {

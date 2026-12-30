@@ -33,6 +33,13 @@ class UsersControllerTest {
     private UsersController usersController;
 
     @Test
+    void unlockDelegatesTheUserDnAndReturnsNoContent() throws Exception {
+        String dn = "CN=Alice,OU=People,DC=example,DC=test";
+        assertEquals(HttpStatus.NO_CONTENT, usersController.unlock(dn).getStatusCode());
+        verify(usersService).unlock(dn);
+    }
+
+    @Test
     void getAll_shouldReturnPageOfUsers() {
         Page<UserEntry> page = new PageImpl<>(List.of(new UserEntry()));
         when(usersService.getAll(any(PageRequest.class), anyString(), any(String[].class))).thenReturn(page);

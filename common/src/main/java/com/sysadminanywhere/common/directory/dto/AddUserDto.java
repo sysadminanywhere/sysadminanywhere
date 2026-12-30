@@ -18,6 +18,11 @@ public class AddUserDto {
     private String initials;
 
     private String password;
+    private String samAccountName;
+    private String company;
+    private String department;
+    private String title;
+    private String description;
 
     private boolean cannotChangePassword;
     private boolean passwordNeverExpires;

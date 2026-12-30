@@ -4,8 +4,14 @@ import com.sysadminanywhere.common.directory.model.UserEntry;
 import com.sysadminanywhere.control.MemberOf;
 import com.sysadminanywhere.control.MenuControl;
 import com.sysadminanywhere.domain.MenuHelper;
+import com.sysadminanywhere.security.UiAuthorization;
+import com.sysadminanywhere.service.DirectoryBrowseService;
+import com.vaadin.flow.component.html.Span;
+import org.springframework.web.client.RestClientException;
 import com.sysadminanywhere.service.LocaleService;
 import com.sysadminanywhere.service.UsersService;
+import com.sysadminanywhere.views.management.DirectoryReturn;
+import com.sysadminanywhere.views.management.DirectoryList;
 import com.vaadin.flow.router.*;
 import org.springframework.context.MessageSource;
 import com.vaadin.flow.component.avatar.Avatar;
@@ -44,6 +50,7 @@ import java.io.ByteArrayInputStream;
 public class UserDetailsView extends Div implements BeforeEnterObserver, MenuControl, HasDynamicTitle {
 
     private String id;
+    private QueryParameters back = QueryParameters.empty();
     private final UsersService usersService;
     private final MessageSource messageSource;
     private final LocaleService localeService;
@@ -58,8 +65,10 @@ public class UserDetailsView extends Div implements BeforeEnterObserver, MenuCon
 
     @Override
     public void beforeEnter(BeforeEnterEvent event) {
-        id = event.getRouteParameters().get("id").
-                orElse(null);
+        back = DirectoryReturn.listParameters(event.getLocation().getQueryParameters());
+        id = event.getRouteParameters().get("id")
+                .map(segment -> org.springframework.web.util.UriUtils.decode(segment, java.nio.charset.StandardCharsets.UTF_8))
+                .orElse(null);
 
         updateView();
     }
@@ -77,15 +86,21 @@ public class UserDetailsView extends Div implements BeforeEnterObserver, MenuCon
         return messageSource.getMessage(key, null, localeService.getCurrentLocale());
     }
 
+    private final VerticalLayout verticalLayout = new VerticalLayout();
+    private final Span loadError = new Span();
+    private final MenuBar menuBar = new MenuBar();
+
     private void updateView() {
-        if (id != null) {
+        if (id == null) return;
+        String error = null;
+        try {
             user = usersService.getByCN(id);
 
-            if (user != null) {
+            if (user != null && user.getCn() != null && !user.getCn().isBlank()) {
                 binder.readBean(user);
 
                 lblName.setText(user.getCn());
-                lblDescription.setText(user.getDescription());
+                lblDescription.setText(DirectoryList.valueOrUnknown(user.getDescription(), getMessage("catalog.unknown")));
 
                 avatar.setName(user.getName());
                 avatar.setImageResource(null);
@@ -95,9 +110,19 @@ public class UserDetailsView extends Div implements BeforeEnterObserver, MenuCon
                     avatar.setImageResource(resource);
                 }
 
-                memberOf.update(usersService.getLdapService(), id);
+                memberOf.updateByDn(usersService.getLdapService(), user.getDistinguishedName());
+            } else {
+                user = null;
+                error = "catalog.missing";
             }
+        } catch (RestClientException exception) {
+            user = null;
+            error = DirectoryBrowseService.directoryErrorKey(exception, "directory.unavailable");
         }
+        verticalLayout.setVisible(error == null);
+        loadError.setVisible(error != null);
+        if (error != null) loadError.setText(getMessage(error));
+        getMenu();
     }
 
     public UserDetailsView(UsersService usersService, MessageSource messageSource, LocaleService localeService) {
@@ -109,7 +134,9 @@ public class UserDetailsView extends Div implements BeforeEnterObserver, MenuCon
 
         addClassName("users-view");
 
-        VerticalLayout verticalLayout = new VerticalLayout();
+        loadError.getElement().setAttribute("role", "alert");
+        loadError.addClassName("directory-load-error");
+        loadError.setVisible(false);
         verticalLayout.setWidthFull();
 
         lblName.setText(getMessage("common.name"));
@@ -120,7 +147,7 @@ public class UserDetailsView extends Div implements BeforeEnterObserver, MenuCon
 
         avatar.setThemeName("xlarge");
 
-        add(verticalLayout);
+        add(loadError, verticalLayout);
 
 
         VerticalLayout verticalLayout2 = new VerticalLayout(lblName, lblDescription);
@@ -333,10 +360,16 @@ public class UserDetailsView extends Div implements BeforeEnterObserver, MenuCon
 
     @Override
     public MenuBar getMenu() {
-        MenuBar menuBar = new MenuBar();
-        MenuHelper.createIconItem(menuBar, "/icons/pencil.svg", getMessage("user_details_view.update"), event -> {
-            updateDialog().open();
-        });
+        menuBar.removeAll();
+        menuBar.setI18n(new MenuBar.MenuBarI18n().setMoreOptions(getMessage("common.more_options")));
+        menuBar.addItem(getMessage("users_view.title"),
+                event -> getUI().ifPresent(ui -> ui.navigate(UsersView.ROUTE, back)));
+        boolean admin = UiAuthorization.isAdmin() && !loadError.isVisible();
+        if (admin) {
+            MenuHelper.createIconItem(menuBar, "/icons/pencil.svg", getMessage("common.edit"), event -> updateDialog().open());
+        }
+        MenuHelper.createIconItem(menuBar, "/icons/refresh.svg", getMessage("common.refresh"), event -> updateView());
+        if (!admin) return menuBar;
         MenuHelper.createIconItem(menuBar, "/icons/portrait.svg", getMessage("user_details_view.photo"), event -> {
             updatePhotoDialog().open();
         });
@@ -346,6 +379,17 @@ public class UserDetailsView extends Div implements BeforeEnterObserver, MenuCon
         MenuHelper.createIconItem(menuBar, "/icons/password.svg", getMessage("user_details_view.reset_password_menu"), event -> {
             resetPasswordForm().open();
         });
+        MenuHelper.createIconItem(menuBar, "/icons/password.svg",
+                getMessage("user_details_view.unlock"), event -> {
+                    try {
+                        usersService.unlock(user);
+                        Notification.show(getMessage("user_details_view.unlocked"))
+                                .addThemeVariants(NotificationVariant.LUMO_SUCCESS);
+                    } catch (Exception exception) {
+                        Notification.show(getMessage("user_details_view.unlock_failed"))
+                                .addThemeVariants(NotificationVariant.LUMO_ERROR);
+                    }
+                });
         MenuHelper.createIconItem(menuBar, "/icons/trash.svg", getMessage("user_details_view.delete"), event -> {
             deleteDialog().open();
         });

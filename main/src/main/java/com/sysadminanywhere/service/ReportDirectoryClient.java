@@ -1,5 +1,6 @@
 package com.sysadminanywhere.service;
 
+import com.sysadminanywhere.common.directory.dto.CatalogMembershipReport;
 import com.sysadminanywhere.common.directory.dto.EntryDto;
 import com.sysadminanywhere.common.directory.dto.SearchDto;
 import com.sysadminanywhere.common.directory.model.*;
@@ -17,6 +18,17 @@ public class ReportDirectoryClient {
 
     public ReportDirectoryClient(@Qualifier("directoryServiceRestClient") RestClient client) {
         this.client = client;
+    }
+
+    com.sysadminanywhere.common.directory.dto.DirectorySearchResult catalog(String provider, String entry, String token) {
+        return client.get().uri("/api/{provider}/{entry}?limit=1000", provider, entry)
+                .headers(headers -> headers.setBearerAuth(token)).retrieve()
+                .body(com.sysadminanywhere.common.directory.dto.DirectorySearchResult.class);
+    }
+
+    CatalogMembershipReport membershipReport(String provider, String token) {
+        return client.get().uri("/api/{provider}/groups/membership-report", provider)
+                .headers(headers -> headers.setBearerAuth(token)).retrieve().body(CatalogMembershipReport.class);
     }
 
     List<UserEntry> users(String token, String filter, String[] attributes) {

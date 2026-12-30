@@ -1,12 +1,14 @@
 # Sysadmin Anywhere
 
 ![GitHub Actions Workflow Status](https://img.shields.io/github/actions/workflow/status/sysadminanywhere/sysadminanywhere/maven.yml)
-![Static Badge](https://img.shields.io/badge/version-5.4.0-blue)
+![Static Badge](https://img.shields.io/badge/version-5.5.0-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 ![Java](https://img.shields.io/badge/java-21-orange)
 ![Spring Boot](https://img.shields.io/badge/spring%20boot-4-brightgreen)
 
-A self-hosted web application for managing Microsoft Active Directory, working with FreeIPA, and browsing OpenLDAP or Microsoft Entra ID.
+A self-hosted web application for managing Microsoft Active Directory, working with FreeIPA and OpenLDAP, and browsing Microsoft Entra ID.
+
+[What's new in 5.5.0](docs/release-5.5.0.md) · [Upgrade and recovery](docs/upgrade-and-recovery.md)
 
 ![Sysadmin Screenshot](images/screen.png)
 
@@ -17,9 +19,9 @@ Sysadmin Anywhere is a Spring Boot and Vaadin application. Set one directory pro
 | Provider | Available workspace |
 | --- | --- |
 | Microsoft Active Directory (default) | Directory administration, domain and security audit, Windows inventory, incidents, reports and integrations |
-| FreeIPA | Search users and groups and view direct members. Administrators with FreeIPA permissions can enable or disable accounts and change direct group membership. |
-| OpenLDAP | Read-only search for users and groups and browsing of direct members. |
-| Microsoft Entra ID | Microsoft sign-in and read-only browsing of users, groups and direct members through Microsoft Graph. |
+| FreeIPA | Search users and groups and view direct members. Administrators with FreeIPA permissions can enable or disable individual or selected accounts and change direct group membership for selected users. |
+| OpenLDAP | Search for users and groups, open cards with readable LDAP attributes, view schemas, and manage entries and direct group membership for selected users with delegated LDAP access. |
+| Microsoft Entra ID | Microsoft sign-in, browsing and optional editing of user and group profiles. User and group cards retrieve basic details by Microsoft Graph ID. |
 
 See [Environment configuration](#environment-configuration) to choose a provider.
 
@@ -40,7 +42,7 @@ See [Environment configuration](#environment-configuration) to choose a provider
 - **Group Operations**: Add/remove objects from groups with bulk operations
 - **Password Management**: Secure password reset functionality
 - **User Photos**: Add and manage user profile pictures
-- **CSV Import**: Bulk user import from CSV files
+- **CSV and XLSX import** for users and groups in Active Directory, FreeIPA and OpenLDAP, with preview and rollback
 - **Templates**: Reusable templates for rapid user provisioning
 - **Auditing**: Complete audit trail of all administrative actions
 - **Unlimited Objects**: No artificial limits on AD objects
@@ -87,6 +89,7 @@ See [Environment configuration](#environment-configuration) to choose a provider
 
 ### 🤖 Automation & Integration
 - **n8n Workflows**: Build automation workflows using n8n integration
+- **[Schedule REST API](docs/user-guide-en.md#schedule-rest-api)** for AD, FreeIPA and OpenLDAP. Manage schedules, run reports and download results with an ADMIN session and CSRF protection.
 - **API Support**: Scoped, revocable integration tokens, OpenAPI examples, and per-service Swagger UI
 - **Monitoring**: Automated monitoring and alerting capabilities
 
@@ -249,6 +252,7 @@ WEBHOOKS_CONFIG_PATH=/data/webhooks.json
 API_TOKENS_CONFIG_PATH=/data/api-tokens.json
 MAIL_HOST=
 MAIL_PORT=587
+MAIL_FROM=
 MAIL_USERNAME=
 MAIL_PASSWORD=
 MAIL_SMTP_AUTH=true
@@ -256,6 +260,10 @@ MAIL_SMTP_STARTTLS=true
 ```
 
 To schedule a custom directory report, open **Reports → Report builder**, generate a preview for the selected object type and select **Schedule this report** as an administrator. The schedule saves the preview's report settings and produces a CSV from current directory data. For automatic runs of built-in and custom reports against Active Directory, create an API token with the `directory:read` scope from the main application and set `REPORTS_DIRECTORY_API_TOKEN` on the main service. If a token was created before API tokens retained the issuing sign-in's directory credential context, create a replacement token. **Run now** uses the administrator's current sign-in.
+
+For email delivery, set `MAIL_HOST`, `MAIL_PORT` and the sender address `MAIL_FROM` on Main. If the sender is blank, Main uses `MAIL_USERNAME` when it is a valid email address. Separate recipients with commas. If SMTP rejects the message, the file remains available and the run shows `WARNING`. SMTP acceptance does not guarantee inbox delivery.
+
+For SMTP authentication set `MAIL_USERNAME` and `MAIL_PASSWORD`. Both `MAIL_SMTP_AUTH` and `MAIL_SMTP_STARTTLS` default to `true`. Delivery stops if the server does not offer STARTTLS or certificate verification fails. Set `MAIL_HOST` to a name on the certificate and make sure the JVM trusts the issuing CA. Verify external delivery by comparing the attachment in the test inbox with the saved report.
 
 Report schedules can use an explicit time zone. Weekly schedules can select a weekday. Existing schedules default to the server time zone and Monday. At a daylight saving transition, a missing time moves forward by the offset change and a repeated time uses its first occurrence.
 
@@ -282,7 +290,7 @@ LDAP login now grants `ROLE_READER` by default. A direct member of `CN=Domain Ad
 
 #### FreeIPA
 
-Choose `DIRECTORY_PROVIDER=FREEIPA` in `docker/prod/.env` to sign in with an existing FreeIPA account. The application opens the FreeIPA users and groups workspace, where both roles can search the directory and view direct group members. Searches display up to 100 matches and prompt users to narrow the query when more results are available.
+Choose `DIRECTORY_PROVIDER=FREEIPA` in `docker/prod/.env` to sign in with an existing FreeIPA account. The application opens the FreeIPA users and groups workspace, where both roles can search the directory and view direct group members. FreeIPA and OpenLDAP show up to 100 rows per page. The UI requests up to 1,000 matches and flags incomplete results. The users and groups search APIs accept an optional `limit` from 1 to 1,000 (default 100). Check `limitReached` before treating the returned entries as complete. Changing pages clears bulk selection.
 
 ```dotenv
 DIRECTORY_PROVIDER=FREEIPA
@@ -305,18 +313,27 @@ Use the default `AD` provider for Active Directory administration.
 
 #### Microsoft Entra ID
 
-Set `DIRECTORY_PROVIDER=ENTRA_ID` for an installation that uses a single Microsoft Entra ID tenant in the global Microsoft cloud. SysadminAnywhere opens the Microsoft sign-in flow and uses delegated Microsoft Graph access to search users and groups and browse direct group membership. The Entra workspace is read-only.
+Set `DIRECTORY_PROVIDER=ENTRA_ID` for an installation that uses a single Microsoft Entra ID tenant in the global Microsoft cloud. SysadminAnywhere opens the Microsoft sign-in flow and uses delegated Microsoft Graph access. The **Users** and **Groups** pages provide search and direct membership viewing by default.
 
 1. Register a single-tenant **Web** application. Add the redirect URI for the public SysadminAnywhere address, such as `https://sysadmin.example.com/login/oauth2/code/entra`.
 2. Add the delegated Microsoft Graph permissions `User.ReadBasic.All` and `GroupMember.Read.All`, then grant tenant consent.
-3. Create application roles with values `SysadminAnywhere.Reader` and `SysadminAnywhere.Admin` for users and assign users or groups to a role in the enterprise application. Both roles can browse the Entra workspace. The application uses the signed Entra role claim when users sign in.
+3. Create application roles with values `SysadminAnywhere.Reader` and `SysadminAnywhere.Admin` for users and assign users or groups to a role in the enterprise application. Both roles can browse **Users** and **Groups**. The application uses the signed Entra role claim when users sign in.
 4. In `docker/prod/.env`, set `DIRECTORY_PROVIDER=ENTRA_ID`, `ENTRA_TENANT_ID`, `ENTRA_CLIENT_ID`, and `ENTRA_CLIENT_SECRET`. Behind a reverse proxy, set `ENTRA_REDIRECT_URI` to the registered public callback URL. For a separate-services deployment, configure `DIRECTORY_PROVIDER` on both `main` and `directory`. The Entra settings are used by `main`.
+
+**Optional profile editing** is disabled by default. Each setting changes the delegated scopes requested by Main at sign-in for the installation. Grant tenant consent for the corresponding permission before enabling it. Restart Main and sign in again. Only users with the `SysadminAnywhere.Admin` role can submit edits, subject to Graph authorization.
+
+| Setting | Delegated scope when enabled | Supported changes |
+|---|---|---|
+| `ENTRA_EDIT_USERS=true` | `User.ReadWrite.All` | [Cloud Member users](https://learn.microsoft.com/en-us/graph/api/user-update?view=graph-rest-1.0) — display name, given name, surname |
+| `ENTRA_EDIT_GROUPS=true` | `Group.ReadWrite.All` | [Static Microsoft 365 and non-mail-enabled security groups](https://learn.microsoft.com/en-us/graph/api/group-update?view=graph-rest-1.0) — display name, description |
+
+The editor excludes synchronized objects, guest accounts, dynamic groups and role-assignable groups. It checks the current profile before sending changed fields. A concurrent change between the read and PATCH is still possible. The application does not retry writes automatically. To disable editing, reset the corresponding flag, restart Main and review previously granted consent separately.
 
 If `ALLOWED_USERS` is set, use Entra object IDs. If `ALLOWED_GROUPS` is set, use the local role names `ROLE_READER` and `ROLE_ADMIN`. Actual Graph results depend on the signed-in user's Microsoft Graph access. Graph v1.0 can omit service principals from group membership results, and objects with limited access may appear by ID.
 
 #### OpenLDAP
 
-Set `DIRECTORY_PROVIDER=OPENLDAP` for an OpenLDAP directory with `inetOrgPerson` users and `groupOfNames` groups. User and group entries are direct children of their respective configured bases. Groups use `cn` as their RDN and store direct member DNs in `member`. The read-only workspace supports searching users and groups and reading direct group membership.
+Set `DIRECTORY_PROVIDER=OPENLDAP` for an OpenLDAP directory. The default user class is `inetOrgPerson`. Set `OPENLDAP_USER_OBJECT_CLASS=posixAccount` if users belong to that class. This setting applies to sign-in and search. User and group entries are direct children of their configured bases. Groups use `cn` as their RDN. The workspace supports `groupOfNames` (`member`), `groupOfUniqueNames` (`uniqueMember`), and `posixGroup` (`memberUid`). POSIX members are displayed as login names. Groups configured for application roles require `groupOfNames` with direct DN membership. Operators in a group configured through `LDAP_ADMIN_GROUP_DNS` can change direct membership where LDAP ACLs grant write access to the membership attribute. Open **Directory schema** to search the object classes and attribute types visible to your account. With the OpenLDAP `ppolicy` overlay enabled, **Password policy** shows the individual assignment visible to the operator. Set `OPENLDAP_POLICY_BASE_DN` to the branch containing assignable policies. An operator with write access to `pwdPolicySubentry` can assign or clear an individual policy. With write access to `pwdAccountLockedTime`, an operator can also lock or unlock password sign-in in **Password policy**.
 
 ```dotenv
 DIRECTORY_PROVIDER=OPENLDAP
@@ -327,11 +344,20 @@ LDAP_VERIFY_CERTIFICATE=true
 OPENLDAP_USERS_DN=ou=people,dc=example,dc=test
 OPENLDAP_GROUPS_DN=ou=groups,dc=example,dc=test
 OPENLDAP_USER_RDN=uid
+OPENLDAP_USER_OBJECT_CLASS=inetOrgPerson
+OPENLDAP_OU_BASE_DN=
+OPENLDAP_LOOKUP_DN=
+OPENLDAP_LOOKUP_PASSWORD=
+OPENLDAP_POLICY_BASE_DN=
 LDAP_ADMIN_GROUP_DNS=cn=sysadminanywhere-admins,ou=groups,dc=example,dc=test
 OPENLDAP_READER_GROUP_DNS=cn=sysadminanywhere-readers,ou=groups,dc=example,dc=test
 ```
 
-Use the server's certificate hostname and add its issuing CA to the Directory JVM's truststore when needed. Users sign in with the value of their entry's RDN. Set `OPENLDAP_USER_RDN=cn` if user entries are named by `cn`. For a separate-services deployment, set `DIRECTORY_PROVIDER` on both `main` and `directory`.
+Use the server's certificate hostname and add its issuing CA to the Directory JVM's truststore when needed. Users sign in with the value of their entry's RDN. OpenLDAP users need read access to their own `entryUUID`. They sign in again after upgrading from a build that issues tokens without an entry identity. Set `OPENLDAP_USER_RDN=cn` if user entries are named by `cn`. The user creation form uses the configured RDN and profile. Set an initial password with **Reset password** before the new user signs in. Signed-in users can change their passwords with **Change my password** and then sign in again. Set `OPENLDAP_OU_BASE_DN` to an existing branch to enable **Organizational units**. Browse child OUs with **Open** and **Parent**. Operators with LDAP add permission can create an OU under the branch they are viewing. With LDAP Modify DN permission they can also move or rename an OU within the configured branch. Operators with LDAP delete permission can delete empty OUs. Moving a subtree changes its descendant DNs. The OpenLDAP server applies its configured referential integrity rules to references to those DNs. For a separate-services deployment, set `DIRECTORY_PROVIDER` on both `main` and `directory`.
+
+To move entries between OUs, set `OPENLDAP_OU_BASE_DN` to the user or group base or a common ancestor such as `dc=example,dc=test`. This enables subtree search in the covered bases. Keep login names and group names unique throughout each tree. Before moving a user, verify that Directory can locate the user's DN in the destination before sign-in. If anonymous searches are restricted, configure `OPENLDAP_LOOKUP_DN` and supply `OPENLDAP_LOOKUP_PASSWORD` through your deployment's secret settings. Use a dedicated read-only account outside the managed subtree with access to search the login attribute and object class. Directory rebinds as the user before checking roles or performing changes.
+
+Enable server-side referential integrity for `member` and `uniqueMember` before moving referenced entries. Directory uses a single LDAP Modify DN operation and leaves reference updates to the server. POSIX `memberUid` values are unchanged. Verify membership after each move.
 
 Role groups must be direct children of the group base. Enter their DNs separated by semicolons. An admin group grants both roles. Leave the reader groups empty to grant read access to authenticated users. Configure LDAP access so the signed-in user can read their own entry, browse the intended user and group entries, and compare the `member` values of the role groups. Role mapping uses direct membership at sign-in. If `ALLOWED_GROUPS` is set, use `ROLE_READER` or `ROLE_ADMIN`.
 

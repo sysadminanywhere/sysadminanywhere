@@ -9,6 +9,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.MessageSource;
+import jakarta.mail.MessagingException;
+import jakarta.mail.internet.InternetAddress;
 import jakarta.mail.internet.MimeMessage;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.mail.javamail.MimeMessageHelper;
@@ -35,6 +37,39 @@ import java.util.stream.Stream;
 @Slf4j
 @Service
 public class ScheduledReportService {
+    private com.sysadminanywhere.common.directory.DirectoryProvider provider =
+            com.sysadminanywhere.common.directory.DirectoryProvider.AD;
+
+    private CatalogReports catalogReports;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void configureCatalog(@Value("${app.directory.provider}") com.sysadminanywhere.common.directory.DirectoryProvider provider,
+                          CatalogReports catalogReports) {
+        this.provider = provider;
+        switch (provider) {
+            case FREEIPA, OPENLDAP -> {
+                this.catalogReports = catalogReports;
+                String prefix = provider.name().toLowerCase(Locale.ROOT);
+                configPath = configPath.resolveSibling(prefix + "-" + configPath.getFileName());
+                runsPath = runsPath.resolveSibling(prefix + "-" + runsPath.getFileName());
+                outputDirectory = outputDirectory.resolve(prefix);
+            }
+            default -> { }
+        }
+    }
+
+    public boolean isCatalog() {
+        return catalogReports != null;
+    }
+
+    private boolean supportsSchedules() {
+        return isCatalog() || provider == com.sysadminanywhere.common.directory.DirectoryProvider.AD;
+    }
+
+    private void requireSchedules() {
+        if (!supportsSchedules()) throw new IllegalStateException("Scheduled reports unavailable for this directory");
+    }
+
     private final ObjectMapper objectMapper;
     private final ReportQueryService reports;
     private final ReportGeneratorService reportGeneratorService;
@@ -43,9 +78,15 @@ public class ScheduledReportService {
     private final ReportDirectoryClient directory;
     private final String directoryApiToken;
     private final ObjectProvider<JavaMailSender> mailSenderProvider;
-    private final Path configPath;
-    private final Path runsPath;
-    private final Path outputDirectory;
+    @Value("${reports.scheduler.mail-from:}")
+    private String mailFrom = "";
+    @Value("${spring.mail.username:}")
+    private String mailUsername = "";
+    @Value("${spring.mail.host:}")
+    private String mailHost = "";
+    private Path configPath;
+    private Path runsPath;
+    private Path outputDirectory;
     private final Map<String, LocalDate> lastRunDates = new ConcurrentHashMap<>();
 
     public ScheduledReportService(ObjectMapper objectMapper, ReportQueryService reports,
@@ -157,12 +198,15 @@ public class ScheduledReportService {
     }
 
     public synchronized ScheduledReportConfig save(ScheduledReportConfig config) {
+        requireSchedules();
         validate(config);
         String name = config.getName() == null ? "" : config.getName().strip();
         config.setName(name.isBlank() ? null : name);
         String timeZone = config.getTimeZone();
         config.setTimeZone(timeZone == null || timeZone.isBlank() ? null : timeZone.strip());
-        if (config.getDefinition() == null) {
+        if (isCatalog()) {
+            validateCatalog(config);
+        } else if (config.getDefinition() == null) {
             reports.template(config.getEntry(), config.getReportId());
             if (config.getParameters() != null) {
                 config.getParameters().validate(config.getEntry(), config.getReportId());
@@ -179,6 +223,7 @@ public class ScheduledReportService {
     }
 
     public synchronized void delete(String id) {
+        requireSchedules();
         List<ScheduledReportConfig> configs = list();
         configs.removeIf(item -> Objects.equals(id, item.getId()));
         write(configPath, configs);
@@ -186,18 +231,26 @@ public class ScheduledReportService {
     }
 
     public ScheduledReportRun runNow(String id) {
+        return runNow(id, null);
+    }
+
+    public ScheduledReportRun runNow(String id, String sessionToken) {
+        requireSchedules();
         ScheduledReportConfig config = list().stream()
                 .filter(item -> Objects.equals(id, item.getId())).findFirst()
                 .orElseThrow(() -> new IllegalArgumentException("Unknown scheduled report"));
-        return execute(config, false);
+        return execute(config, false, sessionToken);
     }
 
-    @Scheduled(cron = "0 * * * * *")
+    // Recheck the due minute if the first tick arrives early or is delayed.
+    // lastRunDates prevents duplicate automatic runs in the same process.
+    @Scheduled(cron = "0,15,30,45 * * * * *")
     public void runDueReports() {
         runDueReportsAt(Instant.now());
     }
 
     void runDueReportsAt(Instant now) {
+        if (!supportsSchedules()) return;
         Instant minute = now.truncatedTo(ChronoUnit.MINUTES);
         for (ScheduledReportConfig config : list()) {
             if (!config.isEnabled()) continue;
@@ -217,7 +270,7 @@ public class ScheduledReportService {
                 continue;
             }
             if (date.equals(lastRunDates.put(config.getId(), date))) continue;
-            execute(config, true);
+            execute(config, true, null);
         }
     }
 
@@ -227,13 +280,13 @@ public class ScheduledReportService {
         return date.atTime(config.getHour(), config.getMinute()).atZone(zone).toInstant().equals(minute);
     }
 
-    private ScheduledReportRun execute(ScheduledReportConfig config, boolean automatic) {
+    private ScheduledReportRun execute(ScheduledReportConfig config, boolean automatic, String sessionToken) {
         ScheduledReportRun run = new ScheduledReportRun(config.getId(), LocalDateTime.now(), null, "FAILED", null, null);
         try {
             String extension = "CSV".equalsIgnoreCase(config.getFormat()) ? ".csv" : ".pdf";
             Files.createDirectories(outputDirectory);
             Path file = outputDirectory.resolve(config.getId() + "-" + UUID.randomUUID() + extension);
-            String snapshotWarning = generateFile(config, file, automatic);
+            String snapshotWarning = generateFile(config, file, automatic, sessionToken);
             run.setFilePath(file.toAbsolutePath().toString());
             String emailWarning = sendEmail(config, file);
             List<String> warnings = Stream.of(snapshotWarning, emailWarning)
@@ -241,21 +294,29 @@ public class ScheduledReportService {
             run.setStatus(warnings.isEmpty() ? "COMPLETED" : "WARNING");
             run.setError(warnings.isEmpty() ? null : String.join("\n", warnings));
         } catch (Exception exception) {
-            run.setError(exception.getMessage() == null ? exception.getClass().getSimpleName() : exception.getMessage());
+            run.setError(isCatalog() ? "LDAP report failed. Check reader access and result completeness." : exception.getMessage() == null ? exception.getClass().getSimpleName() : exception.getMessage());
         }
         run.setFinishedAt(LocalDateTime.now());
         appendRun(run);
         return run;
     }
 
-    private String generateFile(ScheduledReportConfig config, Path file, boolean automatic) throws IOException {
+    private String generateFile(ScheduledReportConfig config, Path file, boolean automatic, String sessionToken) throws IOException {
+        String token = automatic ? directoryApiToken : sessionToken;
+        if (isCatalog()) {
+            validateCatalog(config);
+            Files.writeString(file, "membership".equals(config.getReportId())
+                    ? catalogReports.membershipCsv(automatic, sessionToken)
+                    : catalogReports.csv(config.getEntry(), automatic, sessionToken));
+            return null;
+        }
         var definition = config.getDefinition();
         if (automatic && directoryApiToken.isBlank()) {
             throw new IllegalStateException("Set REPORTS_DIRECTORY_API_TOKEN with directory:read scope to run reports automatically");
         }
         if (definition != null) {
-            var data = automatic
-                    ? reportBuilder.buildForSchedule(definition.category(), definition.columns(), definition.conditions(), definition.mode(), definition.groupBy(), directory, directoryApiToken)
+            var data = token != null
+                    ? reportBuilder.buildForSchedule(definition.category(), definition.columns(), definition.conditions(), definition.mode(), definition.groupBy(), directory, token)
                     : reportBuilder.build(definition.category(), definition.columns(), definition.conditions(), definition.mode(), definition.groupBy());
             var headers = data.headerKeys().stream().map(key -> messages.getMessage(key, null, Locale.ENGLISH)).toList();
             Files.writeString(file, reports.csv(headers, data.rows()), StandardCharsets.UTF_8);
@@ -263,9 +324,10 @@ public class ScheduledReportService {
         }
 
         var template = reports.template(config.getEntry(), config.getReportId());
-        var result = automatic
-                ? reports.queryForSchedule(config.getEntry(), template, config.getParameters(), Locale.ENGLISH, directory, directoryApiToken)
+        var result = token != null
+                ? reports.queryForSchedule(config.getEntry(), template, config.getParameters(), Locale.ENGLISH, directory, token)
                 : reports.query(config.getEntry(), template, config.getParameters(), Locale.ENGLISH, true);
+        if (result.incomplete()) throw new IllegalStateException("Incomplete directory data. Check visibility of filter attributes.");
         if ("PDF".equalsIgnoreCase(config.getFormat())) {
             byte[] pdf = reportGeneratorService.generateReport(result.objects(), result.name(), result.description(),
                     result.attributes(), result.names());
@@ -279,21 +341,38 @@ public class ScheduledReportService {
 
     private String sendEmail(ScheduledReportConfig config, Path file) {
         if (config.getRecipients() == null || config.getRecipients().isBlank()) return null;
-        JavaMailSender sender = mailSenderProvider.getIfAvailable();
-        if (sender == null) return "Report generated, but mail is not configured";
+        if (mailHost.isBlank()) return "Report generated, but mail is not configured";
+        String from = mailFrom.isBlank() ? mailUsername.strip() : mailFrom.strip();
+        if (from.isEmpty()) return "Report generated, but MAIL_FROM is not configured";
         try {
+            JavaMailSender sender = mailSenderProvider.getIfAvailable();
+            if (sender == null) return "Report generated, but mail is not configured";
             MimeMessage message = sender.createMimeMessage();
-            MimeMessageHelper helper = new MimeMessageHelper(message, true, StandardCharsets.UTF_8.name());
-            helper.setTo(Arrays.stream(config.getRecipients().split(","))
-                    .map(String::trim).filter(item -> !item.isBlank()).toArray(String[]::new));
-            helper.setSubject("Scheduled report: " + file.getFileName());
-            helper.setText("Scheduled report is attached.");
-            helper.addAttachment(file.getFileName().toString(), file.toFile());
+            prepareEmail(message, from, config.getRecipients(), file);
             sender.send(message);
             return null;
         } catch (Exception exception) {
-            return "Report generated, but email delivery failed: " + exception.getMessage();
+            log.warn("Scheduled report {} mail delivery failed ({})", config.getId(), exception.getClass().getSimpleName());
+            return "Report generated, but email delivery failed. Check SMTP settings, MAIL_FROM and recipients.";
         }
+    }
+
+    static void prepareEmail(MimeMessage message, String from, String recipients, Path file) throws MessagingException {
+        var address = new InternetAddress(from, true);
+        address.validate();
+        MimeMessageHelper helper = new MimeMessageHelper(message, true, StandardCharsets.UTF_8.name());
+        helper.setValidateAddresses(true);
+        helper.setFrom(address);
+        String[] to = Arrays.stream(recipients.split(",")).map(String::strip)
+                .filter(item -> !item.isEmpty()).toArray(String[]::new);
+        if (to.length == 0) throw new MessagingException("Missing recipient");
+        helper.setTo(to);
+        helper.setSubject("Scheduled report: " + file.getFileName());
+        helper.setText("Scheduled report is attached.");
+        helper.addAttachment(file.getFileName().toString(), file.toFile());
+        // SMTP canonicalizes line endings in 7bit text parts. Preserve the bytes of the saved CSV.
+        var parts = helper.getRootMimeMultipart();
+        parts.getBodyPart(parts.getCount() - 1).setHeader("Content-Transfer-Encoding", "base64");
     }
 
     private synchronized void appendRun(ScheduledReportRun run) {
@@ -310,6 +389,14 @@ public class ScheduledReportService {
                 }
             });
         }
+    }
+
+    private void validateCatalog(ScheduledReportConfig config) {
+        boolean list = Set.of("users", "groups").contains(config.getEntry()) && "catalog".equals(config.getReportId());
+        boolean membership = "groups".equals(config.getEntry()) && "membership".equals(config.getReportId());
+        if ((!list && !membership)
+                || !"CSV".equals(config.getFormat()) || config.getDefinition() != null || config.getParameters() != null)
+            throw new IllegalArgumentException("Expected a catalog CSV report");
     }
 
     private void validate(ScheduledReportConfig config) {

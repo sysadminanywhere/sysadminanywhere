@@ -1,10 +1,12 @@
 package com.sysadminanywhere.views.settings;
 
+import com.sysadminanywhere.common.directory.DirectoryProvider;
 import com.sysadminanywhere.control.ThemeSwitcher;
 import com.sysadminanywhere.model.DisplayNamePattern;
 import com.sysadminanywhere.model.LoginPattern;
 import com.sysadminanywhere.model.Settings;
 import com.sysadminanywhere.security.AuthenticatedUser;
+import com.sysadminanywhere.security.UiAuthorization;
 import com.sysadminanywhere.service.LocaleService;
 import com.sysadminanywhere.service.InventoryService;
 import com.sysadminanywhere.service.SettingsService;
@@ -19,13 +21,16 @@ import com.vaadin.flow.router.Route;
 import com.vaadin.flow.component.button.Button;
 import com.vaadin.flow.component.card.Card;
 import jakarta.annotation.security.RolesAllowed;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.MessageSource;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.core.oidc.user.OidcUser;
 
 import java.util.Arrays;
 import java.util.Locale;
 import java.util.stream.Collectors;
 
-@RolesAllowed("ADMIN")
+@RolesAllowed({"ADMIN", "READER"})
 @Route(value = "settings/settings")
 public class SettingsView extends VerticalLayout implements HasDynamicTitle {
 
@@ -39,13 +44,19 @@ public class SettingsView extends VerticalLayout implements HasDynamicTitle {
     public SettingsView(SettingsService settingsService,
                         MessageSource messageSource,
                         LocaleService localeService,
-                        InventoryService inventoryService) {
+                        InventoryService inventoryService, AuthenticatedUser authenticatedUser,
+                        @Value("${app.directory.provider}") DirectoryProvider provider) {
 
         this.settingsService = settingsService;
         this.messageSource = messageSource;
         this.localeService = localeService;
         this.inventoryService = inventoryService;
 
+        var authentication = SecurityContextHolder.getContext().getAuthentication();
+        if (provider == DirectoryProvider.ENTRA_ID && authentication != null
+                && authentication.getPrincipal() instanceof OidcUser entraUser) {
+            authenticatedUser.save(entraUser.getName());
+        }
         settings = settingsService.getSettings();
         if (settings == null) settings = new Settings();
 
@@ -56,7 +67,12 @@ public class SettingsView extends VerticalLayout implements HasDynamicTitle {
             notification.addThemeVariants(NotificationVariant.LUMO_SUCCESS);
         });
 
-        add(getColorMode(), getUserPatterns(), getLanguageSelector(), getInventorySchedule(), saveButton);
+        add(getColorMode());
+        boolean adAdmin = provider == DirectoryProvider.AD && UiAuthorization.isAdmin();
+        if (adAdmin) add(getUserPatterns());
+        add(getLanguageSelector());
+        if (adAdmin) add(getInventorySchedule());
+        add(saveButton);
     }
 
     private String getMessage(String key) {

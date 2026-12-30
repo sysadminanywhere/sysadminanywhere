@@ -4,6 +4,7 @@ import com.sysadminanywhere.common.directory.DirectoryProvider;
 import com.sysadminanywhere.control.MenuButton;
 import com.sysadminanywhere.control.MenuControl;
 import com.sysadminanywhere.control.OnboardingTour;
+import com.sysadminanywhere.security.AuthenticatedUser;
 import com.sysadminanywhere.service.LocaleService;
 import com.sysadminanywhere.security.UiAuthorization;
 import com.sysadminanywhere.views.about.AboutView;
@@ -15,21 +16,22 @@ import com.sysadminanywhere.views.domain.AuditView;
 import com.sysadminanywhere.views.domain.SecurityAuditView;
 import com.sysadminanywhere.views.domain.DashboardView;
 import com.sysadminanywhere.views.domain.DomainView;
+import com.sysadminanywhere.views.domain.GroupPoliciesView;
+import com.sysadminanywhere.views.domain.PasswordPoliciesView;
 import com.sysadminanywhere.views.incident.IncidentsView;
 import com.sysadminanywhere.views.inventory.InventoryHardwareView;
 import com.sysadminanywhere.views.inventory.InventoryHealthView;
 import com.sysadminanywhere.views.inventory.InventorySoftwareView;
 import com.sysadminanywhere.views.inventory.InventoryLicensesView;
 import com.sysadminanywhere.views.inventory.InventoryIssuesView;
-import com.sysadminanywhere.views.management.FreeIpaView;
-import com.sysadminanywhere.views.management.EntraView;
-import com.sysadminanywhere.views.management.OpenLdapView;
 import com.sysadminanywhere.views.login.EntraLoginView;
 import com.sysadminanywhere.views.login.LoginView;
 import com.sysadminanywhere.views.management.computers.ComputersView;
 import com.sysadminanywhere.views.management.contacts.ContactsView;
 import com.sysadminanywhere.views.management.container.ContainersView;
 import com.sysadminanywhere.views.management.groups.GroupsView;
+import com.sysadminanywhere.views.management.groups.GroupDetailsView;
+import com.sysadminanywhere.views.management.users.UserDetailsView;
 import com.sysadminanywhere.views.management.printers.PrintersView;
 import com.sysadminanywhere.views.management.users.OrganizationView;
 import com.sysadminanywhere.views.management.users.UsersView;
@@ -92,17 +94,20 @@ public class MainLayout extends AppLayout implements AfterNavigationObserver, Be
     private final MessageSource messageSource;
     private final LocaleService localeService;
     private final DirectoryProvider directoryProvider;
+    private final AuthenticatedUser authenticatedUser;
 
     private Locale locale;
     private boolean tourChecked;
     private boolean navigationAdminState;
 
     public MainLayout(MessageSource messageSource, LocaleService localeService,
-                      @Value("${app.directory.provider}") DirectoryProvider directoryProvider) {
+                      @Value("${app.directory.provider}") DirectoryProvider directoryProvider,
+                      AuthenticatedUser authenticatedUser) {
 
         this.messageSource = messageSource;
         this.localeService = localeService;
         this.directoryProvider = directoryProvider;
+        this.authenticatedUser = authenticatedUser;
 
         setPrimarySection(Section.DRAWER);
         getElement().setAttribute("theme", "teams-nav");
@@ -155,24 +160,31 @@ public class MainLayout extends AppLayout implements AfterNavigationObserver, Be
         mainButtons.clear();
 
         if (directoryProvider != DirectoryProvider.AD) {
-            Class<? extends Component> workspace = switch (directoryProvider) {
-                case ENTRA_ID -> EntraView.class;
-                case OPENLDAP -> OpenLdapView.class;
-                default -> FreeIpaView.class;
-            };
-            String label = switch (directoryProvider) {
-                case ENTRA_ID -> "Microsoft Entra ID";
-                case OPENLDAP -> "OpenLDAP";
-                default -> "FreeIPA";
-            };
             managementSubNavs = new SideNav();
-            managementSubNavs.addItem(createSideNavItem(label, workspace));
+            managementSubNavs.addItem(createSideNavItem(getMessage("main_layout.users"), UsersView.class),
+                    createSideNavItem(getMessage("main_layout.groups"), GroupsView.class));
+            if (ldapCatalog()) {
+                managementSubNavs.addItem(createSideNavItem(getMessage("change_history_view.title"),
+                        com.sysadminanywhere.views.domain.ChangeHistoryView.class));
+                if (UiAuthorization.isAdmin()) {
+                    managementSubNavs.addItem(createSideNavItem(getMessage("main_layout.scheduled_reports"), ScheduledReportsView.class));
+                }
+            }
             topMenu = new VerticalLayout(createMainButtonItem("main_layout.management",
-                    getMessage("main_layout.management"), workspace, "icons/management.svg"));
+                    getMessage("main_layout.management"), UsersView.class, "icons/management.svg"));
             topMenu.setPadding(false);
             topMenu.setSpacing(false);
             topMenu.addClassName("primary-navigation-group");
-            buttons.add(topMenu);
+            var signOut = new MenuButton(getMessage("me_view.sign_out"), "icons/sign-out.svg");
+            signOut.addClickListener(event -> authenticatedUser.logout());
+            bottomMenu = new VerticalLayout(createMainButtonItem("main_layout.settings",
+                    getMessage("main_layout.settings"), SettingsView.class, "icons/settings.svg"), signOut);
+            settingsSubNavs = new SideNav();
+            settingsSubNavs.addItem(createSideNavItem(getMessage("main_layout.settings"), SettingsView.class),
+                    createSideNavItem(getMessage("main_layout.help"), HelpView.class),
+                    createSideNavItem(getMessage("main_layout.about"), AboutView.class));
+            configureBottomMenu();
+            buttons.add(topMenu, bottomMenu);
             return;
         }
 
@@ -207,12 +219,7 @@ public class MainLayout extends AppLayout implements AfterNavigationObserver, Be
                 getMessage(navigationAdminState ? "main_layout.settings" : "main_layout.help"),
                 navigationAdminState ? SettingsView.class : HelpView.class, "icons/settings.svg"));
 
-        bottomMenu.setHeightFull();
-        bottomMenu.setMargin(false);
-        bottomMenu.setPadding(false);
-        bottomMenu.setSpacing(false);
-        bottomMenu.setJustifyContentMode(FlexComponent.JustifyContentMode.END);
-        bottomMenu.addClassName("primary-navigation-group");
+        configureBottomMenu();
 
         buttons.add(topMenu, bottomMenu);
 
@@ -221,6 +228,11 @@ public class MainLayout extends AppLayout implements AfterNavigationObserver, Be
                 createSideNavItem(getMessage("main_layout.domain"), DomainView.class),
                 createSideNavItem(getMessage("main_layout.security_audit"), SecurityAuditView.class),
                 createSideNavItem(getMessage("main_layout.audit"), AuditView.class));
+
+        if (UiAuthorization.isAdmin()) {
+            dashboardSubNavs.addItem(createSideNavItem(getMessage("group_policies.title"), GroupPoliciesView.class),
+                    createSideNavItem(getMessage("password_policies.title"), PasswordPoliciesView.class));
+        }
 
         managementSubNavs.addItem(
                 createSideNavItem(getMessage("main_layout.containers"), ContainersView.class),
@@ -265,6 +277,15 @@ public class MainLayout extends AppLayout implements AfterNavigationObserver, Be
         accountSubNavs.addItem(createSideNavItem(getMessage("main_layout.me"), MeView.class));
     }
 
+    private void configureBottomMenu() {
+        bottomMenu.setHeightFull();
+        bottomMenu.setMargin(false);
+        bottomMenu.setPadding(false);
+        bottomMenu.setSpacing(false);
+        bottomMenu.setJustifyContentMode(FlexComponent.JustifyContentMode.END);
+        bottomMenu.addClassName("primary-navigation-group");
+    }
+
     private String getMessage(String key) {
         return messageSource.getMessage(key, null, localeService.getCurrentLocale());
     }
@@ -277,26 +298,21 @@ public class MainLayout extends AppLayout implements AfterNavigationObserver, Be
                 event.forwardTo(EntraLoginView.class);
                 return;
             }
-            if (!EntraView.ROUTE.equals(path) && !"entra-login".equals(path)) {
-                event.forwardTo(EntraView.class);
-                return;
-            }
         } else if ("entra-login".equals(path)) {
             event.forwardTo(LoginView.class);
             return;
         }
-        if (directoryProvider == DirectoryProvider.FREEIPA
-                && !FreeIpaView.ROUTE.equals(path) && !"login".equals(path)) {
-            event.forwardTo(FreeIpaView.class);
+        if (directoryProvider != DirectoryProvider.AD
+                && !(ldapCatalog() && ("management/change-history".equals(path)
+                    || ("reports/scheduled".equals(path) && UiAuthorization.isAdmin())))
+                && !UsersView.ROUTE.equals(path) && !GroupsView.ROUTE.equals(path)
+                && !"settings/settings".equals(path) && !"settings/help".equals(path) && !"settings/about".equals(path)
+                && !"login".equals(path) && !"entra-login".equals(path)) {
+            event.forwardTo(UsersView.class);
             return;
         }
-        if (directoryProvider == DirectoryProvider.OPENLDAP
-                && !OpenLdapView.ROUTE.equals(path) && !"login".equals(path)) {
-            event.forwardTo(OpenLdapView.class);
-            return;
-        }
-        if (directoryProvider == DirectoryProvider.AD && (FreeIpaView.ROUTE.equals(path) || EntraView.ROUTE.equals(path)
-                || OpenLdapView.ROUTE.equals(path))) {
+        if (directoryProvider == DirectoryProvider.AD && ("management/change-history".equals(path) || "management/freeipa".equals(path)
+                || "management/openldap".equals(path) || "management/entra".equals(path))) {
             event.forwardTo(DashboardView.class);
             return;
         }
@@ -321,7 +337,9 @@ public class MainLayout extends AppLayout implements AfterNavigationObserver, Be
         menuLayout.removeAll();
 
         Component view = getContent();
-        if (view instanceof MenuControl menu && (currentAdminState || view instanceof MeView)) {
+        boolean sharedCatalog = view instanceof UsersView || view instanceof GroupsView;
+        boolean directoryCard = view instanceof UserDetailsView || view instanceof GroupDetailsView;
+        if (view instanceof MenuControl menu && (currentAdminState || view instanceof MeView || sharedCatalog || directoryCard)) {
             menuLayout.add(menu.getMenu());
         }
         updateSubNavBasedOnRoute();
@@ -345,6 +363,7 @@ public class MainLayout extends AppLayout implements AfterNavigationObserver, Be
             mainButtons.forEach((key, button) -> button.selected(key.equals(sectionKey)));
 
             H4 title = new H4(getMessage("main_layout.settings".equals(sectionKey) && !navigationAdminState
+                    && directoryProvider == DirectoryProvider.AD
                     ? "main_layout.help" : sectionKey));
             title.addClassName("secondary-navigation-title");
             subNav.add(title);
@@ -353,7 +372,7 @@ public class MainLayout extends AppLayout implements AfterNavigationObserver, Be
                 subNav.add(settingsSubNavs);
             } else if (currentRoute.startsWith("account")) {
                 subNav.add(accountSubNavs);
-            } else if (currentRoute.startsWith("management")) {
+            } else if (currentRoute.startsWith("management") || (ldapCatalog() && "reports/scheduled".equals(currentRoute))) {
                 subNav.add(managementSubNavs);
             } else if (currentRoute.startsWith("incidents")) {
                 subNav.add(incidentsSubNavs);
@@ -372,12 +391,16 @@ public class MainLayout extends AppLayout implements AfterNavigationObserver, Be
 
     }
 
+    private boolean ldapCatalog() {
+        return directoryProvider == DirectoryProvider.FREEIPA || directoryProvider == DirectoryProvider.OPENLDAP;
+    }
+
     private String getSectionKey(String currentRoute) {
         if (currentRoute.startsWith("settings")) {
             return "main_layout.settings";
         } else if (currentRoute.startsWith("account")) {
             return "main_layout.account";
-        } else if (currentRoute.startsWith("management")) {
+        } else if (currentRoute.startsWith("management") || (ldapCatalog() && "reports/scheduled".equals(currentRoute))) {
             return "main_layout.management";
         } else if (currentRoute.startsWith("incidents")) {
             return "main_layout.incidents";

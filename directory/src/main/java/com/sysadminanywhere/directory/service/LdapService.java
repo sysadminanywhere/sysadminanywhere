@@ -1,5 +1,12 @@
 package com.sysadminanywhere.directory.service;
 
+import com.sysadminanywhere.common.directory.dto.GroupPolicyInheritanceReport;
+import com.sysadminanywhere.common.directory.dto.GroupPolicyInheritanceReport.Applicability;
+import com.sysadminanywhere.common.directory.dto.GroupPolicyInheritanceReport.EffectiveApply;
+import com.sysadminanywhere.common.directory.dto.GroupPolicyInheritanceReport.LoopbackMode;
+import com.sysadminanywhere.common.directory.dto.GroupPolicyInheritanceReport.PolicySource;
+import com.sysadminanywhere.common.directory.dto.GroupPolicyInheritanceReport.WmiFilter;
+
 import com.sysadminanywhere.common.PageResponse;
 import com.sysadminanywhere.common.directory.DirectoryProvider;
 import com.sysadminanywhere.common.directory.dto.AuditDto;
@@ -7,6 +14,9 @@ import com.sysadminanywhere.common.directory.dto.EntryDto;
 import com.sysadminanywhere.common.directory.dto.JwtResponse;
 import com.sysadminanywhere.common.directory.dto.BulkOperationResult;
 import com.sysadminanywhere.common.directory.dto.DomainHealthDto;
+import com.sysadminanywhere.common.directory.dto.GroupPolicyLinkDto;
+import com.sysadminanywhere.common.directory.dto.GroupPolicyOptionsDto;
+import com.sysadminanywhere.common.directory.dto.GroupPolicyTargetDto;
 import com.sysadminanywhere.common.directory.model.Container;
 import com.sysadminanywhere.common.directory.model.Containers;
 import io.jsonwebtoken.security.Keys;
@@ -20,11 +30,13 @@ import org.apache.directory.api.ldap.model.message.controls.*;
 import org.apache.directory.api.ldap.model.name.Dn;
 import org.apache.directory.ldap.client.api.*;
 import org.springframework.cache.annotation.Cacheable;
+import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
+import com.sysadminanywhere.common.directory.dto.PrinterMetadata;
 import org.springframework.security.authentication.AuthenticationServiceException;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.core.Authentication;
@@ -122,6 +134,7 @@ public class LdapService {
             domainEntry = null;
             baseDn = freeIpa.baseDn();
         } else if (provider == DirectoryProvider.AD) {
+            GroupPolicyApplyPermissions.registerControl();
             domainEntry = getRootDse();
             baseDn = new Dn(domainEntry.get("rootdomainnamingcontext").get().getString());
         } else {
@@ -253,6 +266,781 @@ public class LdapService {
         return search(dn, filter, searchScope, sort, "*");
     }
 
+    public List<GroupPolicyLinkDto> getGroupPolicyLinks() throws LdapException {
+        List<Entry> targets = new ArrayList<>(searchWithAttributes(
+                "(&(gPLink=*)(|(objectClass=domainDNS)(objectClass=organizationalUnit)))", "gPLink"));
+        var configuration = domainEntry.get("configurationNamingContext");
+        if (configuration != null) {
+            targets.addAll(searchWithAttributes(new Dn(configuration.getString()),
+                    "(&(objectClass=site)(gPLink=*))", SearchScope.SUBTREE, "gPLink"));
+        }
+        List<GroupPolicyLinkDto> links = new ArrayList<>();
+        for (Entry target : targets) {
+            if (target.get("gPLink") != null) {
+                links.addAll(parseGroupPolicyLinks(target.getDn().getName(), target.get("gPLink").getString()));
+            }
+        }
+        return links;
+    }
+
+    void addPasswordPolicy(Entry entry) {
+        var request = new AddRequestImpl();
+        request.setEntry(entry);
+        var response = executeAsUser(conn -> conn.add(request));
+        checkPasswordPolicyWrite(response, "created", entry.getDn());
+    }
+
+    void updatePasswordPolicy(ModifyRequest request) {
+        var response = executeAsUser(conn -> conn.modify(request));
+        checkPasswordPolicyWrite(response, "updated", request.getName());
+    }
+
+    void deletePasswordPolicy(Dn dn) {
+        var request = new DeleteRequestImpl();
+        request.setName(dn);
+        var response = executeAsUser(conn -> conn.delete(request));
+        checkPasswordPolicyWrite(response, "deleted", dn);
+    }
+
+    private void checkPasswordPolicyWrite(ResultResponse response, String action, Dn dn) {
+        switch (response.getLdapResult().getResultCode()) {
+            case SUCCESS -> log.info("Password policy {} by {} on {}", action,
+                    SecurityContextHolder.getContext().getAuthentication().getName(), dn);
+            case INSUFFICIENT_ACCESS_RIGHTS -> throw new ResponseStatusException(HttpStatus.FORBIDDEN, "AD denied the change");
+            case NO_SUCH_OBJECT -> throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Directory entry not found");
+            case ENTRY_ALREADY_EXISTS, ATTRIBUTE_OR_VALUE_EXISTS, NO_SUCH_ATTRIBUTE, CONSTRAINT_VIOLATION, UNWILLING_TO_PERFORM ->
+                    throw new ResponseStatusException(HttpStatus.CONFLICT, "AD rejected the password policy change");
+            default -> throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "AD did not confirm the change");
+        }
+    }
+
+    void modifyPasswordPolicySubject(ModifyRequest request, boolean assigned) {
+        var response = executeAsUser(conn -> conn.modify(request));
+        switch (response.getLdapResult().getResultCode()) {
+            case SUCCESS -> log.info("Password policy assignment changed by {} on {}",
+                    SecurityContextHolder.getContext().getAuthentication().getName(), request.getName());
+            case ATTRIBUTE_OR_VALUE_EXISTS -> {
+                if (!assigned) throw new ResponseStatusException(HttpStatus.CONFLICT, "Assignment conflict");
+            }
+            case NO_SUCH_ATTRIBUTE -> {
+                if (assigned) throw new ResponseStatusException(HttpStatus.CONFLICT, "Assignment conflict");
+            }
+            case INSUFFICIENT_ACCESS_RIGHTS -> throw new ResponseStatusException(HttpStatus.FORBIDDEN, "AD denied the change");
+            case NO_SUCH_OBJECT -> throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Directory entry not found");
+            case CONSTRAINT_VIOLATION, UNWILLING_TO_PERFORM ->
+                    throw new ResponseStatusException(HttpStatus.CONFLICT, "AD rejected the assignment");
+            default -> throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "AD did not confirm the change");
+        }
+    }
+
+    @CacheEvict(value = "containers", allEntries = true)
+    public String createOrganizationalUnit(String parentDn, String name, String description) throws LdapException {
+        Dn parent = requireOrganizationalUnitParent(parentDn);
+        Dn dn = organizationalUnitDn(parent, name);
+        var entry = new DefaultEntry(dn, "objectClass: top", "objectClass: organizationalUnit");
+        entry.add("ou", name);
+        if (description != null && !description.isBlank()) entry.add("description", description);
+        var request = new AddRequestImpl();
+        request.setEntry(entry);
+        var response = executeAsUser(conn -> conn.add(request));
+        switch (response.getLdapResult().getResultCode()) {
+            case SUCCESS -> changeJournalService.record("Created", null, readEntry(dn.getName()), dn.getName());
+            case INSUFFICIENT_ACCESS_RIGHTS -> throw new ResponseStatusException(HttpStatus.FORBIDDEN, "AD denied creating the organizational unit");
+            case NO_SUCH_OBJECT -> throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Parent organizational unit not found");
+            case ENTRY_ALREADY_EXISTS -> throw new ResponseStatusException(HttpStatus.CONFLICT, "Organizational unit already exists");
+            case NAMING_VIOLATION, CONSTRAINT_VIOLATION, OBJECT_CLASS_VIOLATION ->
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "AD rejected the organizational unit");
+            default -> throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "AD did not confirm the creation");
+        }
+        return dn.getName();
+    }
+
+    @CacheEvict(value = "containers", allEntries = true)
+    public String relocateOrganizationalUnit(String distinguishedName, String parentDn, String name) throws LdapException {
+        Entry unit = requireLocalOrganizationalUnit(distinguishedName);
+        Dn source = unit.getDn();
+        Dn parent = requireOrganizationalUnitParent(parentDn);
+        if (parent.equals(source) || parent.isDescendantOf(source)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "The destination is inside the organizational unit");
+        }
+        Dn target = organizationalUnitDn(parent, name);
+        boolean moving = !source.getParent().equals(parent);
+        if (!moving && unit.get("ou") != null && name.equals(unit.get("ou").getString())) return source.getName();
+
+        var request = new ModifyDnRequestImpl();
+        request.setName(source);
+        request.setNewRdn(target.getRdn());
+        request.setDeleteOldRdn(true);
+        if (moving) request.setNewSuperior(parent);
+        var response = executeAsUser(conn -> conn.modifyDn(request));
+        switch (response.getLdapResult().getResultCode()) {
+            case SUCCESS -> changeJournalService.record(moving ? "Moved" : "Changed", unit,
+                    readEntry(target.getName()), target.getName());
+            case INSUFFICIENT_ACCESS_RIGHTS -> throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "AD denied the organizational unit relocation");
+            case NO_SUCH_OBJECT -> throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Organizational unit or parent not found");
+            case ENTRY_ALREADY_EXISTS, NOT_ALLOWED_ON_NON_LEAF, UNWILLING_TO_PERFORM, OBJECT_CLASS_VIOLATION, CONSTRAINT_VIOLATION ->
+                    throw new ResponseStatusException(HttpStatus.CONFLICT, "AD rejected the organizational unit relocation");
+            case NAMING_VIOLATION, INVALID_DN_SYNTAX -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Invalid destination DN");
+            default -> throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "AD did not confirm the relocation");
+        }
+        return target.getName();
+    }
+
+    private Dn requireOrganizationalUnitParent(String parentDn) {
+        Dn parent = parsePolicyDn(parentDn);
+        if (!parent.equals(baseDn) && !parent.isDescendantOf(baseDn)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Parent DN is outside the domain");
+        }
+        if (!parent.equals(baseDn) && searchWithAttributes(parent, "(objectClass=organizationalUnit)",
+                SearchScope.OBJECT, "objectClass").isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Parent organizational unit not found");
+        }
+        return parent;
+    }
+
+    private static Dn organizationalUnitDn(Dn parent, String name) throws LdapException {
+        if (name.chars().anyMatch(Character::isISOControl)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid organizational unit name");
+        }
+        return new Dn("OU=" + javax.naming.ldap.Rdn.escapeValue(name) + "," + parent.getName());
+    }
+
+    public void updateOrganizationalUnitDescription(String distinguishedName, String description) throws LdapException {
+        Entry unit = requireLocalOrganizationalUnit(distinguishedName);
+        ModifyRequest request = new ModifyRequestImpl();
+        request.setName(unit.getDn());
+        replaceOptionalText(request, "description", description);
+        var response = executeAsUser(conn -> conn.modify(request));
+        switch (response.getLdapResult().getResultCode()) {
+            case SUCCESS -> changeJournalService.record("Changed", unit,
+                    readEntry(distinguishedName), distinguishedName);
+            case INSUFFICIENT_ACCESS_RIGHTS -> throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "AD denied the organizational unit update");
+            case NO_SUCH_OBJECT -> throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Organizational unit not found");
+            case CONSTRAINT_VIOLATION, INVALID_ATTRIBUTE_SYNTAX -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "AD rejected the organizational unit description");
+            default -> throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "AD did not confirm the update");
+        }
+    }
+
+    @CacheEvict(value = "containers", allEntries = true)
+    public void deleteEmptyOrganizationalUnit(String distinguishedName) {
+        Entry unit = requireLocalOrganizationalUnit(distinguishedName);
+        var request = new DeleteRequestImpl();
+        request.setName(unit.getDn());
+        var response = executeAsUser(conn -> conn.delete(request));
+        switch (response.getLdapResult().getResultCode()) {
+            case SUCCESS -> changeJournalService.record("Deleted", unit, null, unit.getDn().getName());
+            case INSUFFICIENT_ACCESS_RIGHTS -> throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "AD denied deleting the organizational unit");
+            case NO_SUCH_OBJECT -> throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Organizational unit not found");
+            case NOT_ALLOWED_ON_NON_LEAF -> throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "The organizational unit is not empty");
+            default -> throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "AD did not confirm the deletion");
+        }
+    }
+
+    private Entry requireLocalOrganizationalUnit(String distinguishedName) {
+        Dn unit = parsePolicyDn(distinguishedName);
+        if (unit.equals(baseDn) || !unit.isDescendantOf(baseDn)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Organizational unit DN is outside the domain");
+        }
+        var units = searchWithAttributes(unit, "(objectClass=organizationalUnit)", SearchScope.OBJECT, "*");
+        if (units.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Organizational unit not found");
+        }
+        return units.getFirst();
+    }
+
+    void updatePrinterMetadata(String distinguishedName, PrinterMetadata metadata) throws LdapException {
+        Dn printer;
+        try {
+            printer = new Dn(distinguishedName);
+        } catch (org.apache.directory.api.ldap.model.exception.LdapInvalidDnException exception) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid printer DN", exception);
+        }
+        if (!printer.isDescendantOf(baseDn) || printer.equals(baseDn)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Printer DN is outside the domain");
+        }
+        var printers = searchWithAttributes(printer, "(objectClass=printQueue)",
+                SearchScope.OBJECT, "*");
+        if (printers.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Printer not found");
+        }
+        ModifyRequest request = new ModifyRequestImpl();
+        request.setName(printer);
+        replaceOptionalText(request, "description", metadata.description());
+        replaceOptionalText(request, "location", metadata.location());
+        if (request.getModifications().isEmpty()) return;
+
+        var response = executeAsUser(conn -> conn.modify(request));
+        switch (response.getLdapResult().getResultCode()) {
+            case SUCCESS -> changeJournalService.record("Changed", printers.getFirst(), readEntry(distinguishedName), distinguishedName);
+            case INSUFFICIENT_ACCESS_RIGHTS -> throw new ResponseStatusException(HttpStatus.FORBIDDEN, "AD denied the printer update");
+            case NO_SUCH_OBJECT -> throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Printer not found");
+            case CONSTRAINT_VIOLATION, INVALID_ATTRIBUTE_SYNTAX ->
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "AD rejected the printer metadata");
+            default -> throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "AD did not confirm the printer update");
+        }
+    }
+
+    private static void replaceOptionalText(ModifyRequest request, String attribute, String value) {
+        if (value != null) {
+            request.replace(attribute, value.isBlank() ? new String[0] : new String[]{value});
+        }
+    }
+
+    public void unlockUser(String distinguishedName) throws LdapException {
+        Dn user;
+        try {
+            user = new Dn(distinguishedName);
+        } catch (org.apache.directory.api.ldap.model.exception.LdapInvalidDnException exception) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid user DN", exception);
+        }
+        if (!user.isDescendantOf(baseDn) || user.equals(baseDn)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "User DN is outside the domain");
+        }
+        var users = searchWithAttributes(user, "(&(objectClass=user)(objectCategory=person))",
+                SearchScope.OBJECT, "lockoutTime");
+        if (users.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found");
+        }
+        ModifyRequest request = new ModifyRequestImpl();
+        request.setName(user);
+        request.replace("lockoutTime", "0");
+        var response = executeAsUser(conn -> conn.modify(request));
+        switch (response.getLdapResult().getResultCode()) {
+            case SUCCESS -> log.info("AD user unlocked by {} for {}",
+                    SecurityContextHolder.getContext().getAuthentication().getName(), user);
+            case INSUFFICIENT_ACCESS_RIGHTS -> throw new ResponseStatusException(HttpStatus.FORBIDDEN, "AD denied the unlock");
+            case NO_SUCH_OBJECT -> throw new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found");
+            default -> throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "AD did not confirm the unlock");
+        }
+    }
+
+    public void renameGroupPolicy(String policyDn, String displayName) throws LdapException {
+        Dn policy = parsePolicyDn(policyDn);
+        getLocalGroupPolicy(policy, "name");
+        String name = displayName == null ? "" : displayName.strip();
+        if (name.isEmpty() || name.length() > 255 || name.chars().anyMatch(Character::isISOControl)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid policy name");
+        }
+        ModifyRequest request = new ModifyRequestImpl();
+        request.setName(policy);
+        request.replace("displayName", name);
+        var response = executeAsUser(conn -> conn.modify(request));
+        switch (response.getLdapResult().getResultCode()) {
+            case SUCCESS -> log.info("Group policy renamed by {} for {}",
+                    SecurityContextHolder.getContext().getAuthentication().getName(), policy);
+            case INSUFFICIENT_ACCESS_RIGHTS -> throw new ResponseStatusException(HttpStatus.FORBIDDEN, "AD denied the rename");
+            case NO_SUCH_OBJECT -> throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Policy not found");
+            case CONSTRAINT_VIOLATION -> throw new ResponseStatusException(HttpStatus.CONFLICT, "AD rejected the name");
+            default -> throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "AD rejected the rename");
+        }
+    }
+
+    public Entry getLocalGroupPolicy(Dn policy, String... attributes) throws LdapException {
+        if (policy.isDescendantOf(new Dn("CN=Policies,CN=System," + baseDn.getName()))) {
+            var entries = searchWithAttributes(policy, "(objectClass=groupPolicyContainer)", SearchScope.OBJECT, attributes);
+            if (!entries.isEmpty()) return entries.getFirst();
+        }
+        throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Policy not found");
+    }
+
+    public void changeGroupPolicySections(String policyDn, GroupPolicyOptionsDto.Sections options) throws LdapException {
+        Dn policy = parsePolicyDn(policyDn);
+        getLocalGroupPolicy(policy, "name");
+        if (options.flags() == null || options.userEnabled() == null || options.computerEnabled() == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "The original flags and both section states are required");
+        }
+        int expected = options.flags();
+        int updated = updateOptionBit(updateOptionBit(expected, 1, !options.userEnabled()), 2, !options.computerEnabled());
+        changeGroupPolicyOption(policy, "flags", expected, updated);
+    }
+
+    public void changeGroupPolicyInheritance(String targetDn, GroupPolicyOptionsDto.Inheritance options) throws LdapException {
+        var target = getGroupPolicyTarget(targetDn);
+        if (!target.supportsInheritance() || options.blocked() == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Block inheritance is available for domains and OUs");
+        }
+        if (!Objects.equals(target.inheritanceOptions(), options.options())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Inheritance options changed. Reload the target.");
+        }
+        int previous = options.options() == null ? 0 : options.options();
+        changeGroupPolicyOption(new Dn(target.targetDn()), "gPOptions", options.options(),
+                updateOptionBit(previous, 1, options.blocked()));
+    }
+
+    static int updateOptionBit(int options, int bit, boolean set) {
+        return set ? options | bit : options & ~bit;
+    }
+
+    private void changeGroupPolicyOption(Dn target, String attribute, Integer previous, int updated) {
+        if (Objects.equals(previous, updated) || (previous == null && updated == 0)) return;
+
+        ModifyRequest request = new ModifyRequestImpl();
+        request.setName(target);
+        // Keep the delete and add together so a stale value fails the entire request.
+        if (previous != null) request.remove(attribute, previous.toString());
+        request.add(attribute, Integer.toString(updated));
+        var response = executeAsUser(conn -> conn.modify(request));
+        switch (response.getLdapResult().getResultCode()) {
+            case SUCCESS -> log.info("Group policy {} changed by {} on {}", attribute,
+                    SecurityContextHolder.getContext().getAuthentication().getName(), target);
+            case INSUFFICIENT_ACCESS_RIGHTS -> throw new ResponseStatusException(HttpStatus.FORBIDDEN, "AD denied the change");
+            case NO_SUCH_ATTRIBUTE, ATTRIBUTE_OR_VALUE_EXISTS, CONSTRAINT_VIOLATION ->
+                    throw new ResponseStatusException(HttpStatus.CONFLICT, "Policy options changed or AD rejected the value");
+            case NO_SUCH_OBJECT -> throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Policy target not found");
+            default -> throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "AD rejected the change");
+        }
+    }
+
+    public GroupPolicyTargetDto getGroupPolicyTarget(String targetDn) throws LdapException {
+        Dn target = parsePolicyDn(targetDn);
+        String configurationDn = domainEntry.get("configurationNamingContext").getString();
+        Dn sites = new Dn("CN=Sites," + configurationDn);
+        String filter;
+        if (target.equals(baseDn) || target.isDescendantOf(baseDn) && !target.isDescendantOf(new Dn(configurationDn))) {
+            filter = "(|(objectClass=domainDNS)(objectClass=organizationalUnit))";
+        } else if (target.isDescendantOf(sites)) {
+            filter = "(objectClass=site)";
+        } else {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid policy target");
+        }
+
+        List<Entry> entries = searchWithAttributes(target, filter, SearchScope.OBJECT, "gPLink", "gPOptions");
+        if (entries.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Policy target not found");
+        Entry entry = entries.getFirst();
+        String revision = entry.get("gPLink") == null ? "" : entry.get("gPLink").getString();
+        var options = entry.get("gPOptions");
+        return new GroupPolicyTargetDto(entry.getDn().getName(), revision,
+                parseGroupPolicyLinks(entry.getDn().getName(), revision), !filter.equals("(objectClass=site)"),
+                options == null ? null : Integer.valueOf(options.getString()));
+    }
+
+    public void changeGroupPolicyLink(String targetDn, String revision, String policyDn, boolean remove,
+                                      int order, boolean enabled, boolean enforced) throws LdapException {
+        GroupPolicyTargetDto target = getGroupPolicyTarget(targetDn);
+        if (!target.revision().equals(revision)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Policy links changed. Reload the target.");
+        }
+
+        Dn policy = parsePolicyDn(policyDn);
+        if (!remove) getLocalGroupPolicy(policy, "name");
+
+        String replacement = changePolicyLinkValue(revision, policy, remove, order, enabled, enforced);
+        if (replacement.equals(revision)) return;
+
+        ModifyRequest request = new ModifyRequestImpl();
+        request.setName(new Dn(target.targetDn()));
+        // LDAP applies both modifications atomically. Deleting the exact previous value checks for concurrent edits.
+        if (!revision.isEmpty()) request.remove("gPLink", revision);
+        if (!replacement.isEmpty()) request.add("gPLink", replacement);
+        var response = executeAsUser(conn -> conn.modify(request));
+        switch (response.getLdapResult().getResultCode()) {
+            case SUCCESS -> log.info("Group policy link changed by {} on {} for {}",
+                    SecurityContextHolder.getContext().getAuthentication().getName(), target.targetDn(), policy);
+            case INSUFFICIENT_ACCESS_RIGHTS -> throw new ResponseStatusException(HttpStatus.FORBIDDEN, "AD denied the link change");
+            case NO_SUCH_ATTRIBUTE, ATTRIBUTE_OR_VALUE_EXISTS, CONSTRAINT_VIOLATION ->
+                    throw new ResponseStatusException(HttpStatus.CONFLICT, "Policy links changed or AD rejected the value");
+            case NO_SUCH_OBJECT -> throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Policy target not found");
+            default -> throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "AD rejected the link change");
+        }
+    }
+
+    static String changePolicyLinkValue(String value, Dn policy, boolean remove, int order,
+                                        boolean enabled, boolean enforced) {
+        var matcher = GROUP_POLICY_LINK.matcher(value);
+        List<String> entries = new ArrayList<>();
+        int cursor = 0;
+        String existing = null;
+        int previousOptions = 0;
+        while (matcher.find()) {
+            if (matcher.start() != cursor) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "Unexpected gPLink format");
+            }
+            cursor = matcher.end();
+            if (parsePolicyDn(matcher.group(1)).equals(policy)) {
+                if (existing != null) throw new ResponseStatusException(HttpStatus.CONFLICT, "Duplicate policy link");
+                existing = matcher.group(1);
+                previousOptions = Integer.parseInt(matcher.group(2));
+            } else {
+                entries.add(matcher.group());
+            }
+        }
+        if (!value.isBlank() && cursor != value.length()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Unexpected gPLink format");
+        }
+        if (remove) return existing == null ? value : String.join("", entries);
+        if (order < 1 || order > entries.size() + 1) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid policy link order");
+        }
+        String dn = existing == null ? policy.getName() : existing;
+        if (dn.indexOf('[') >= 0 || dn.indexOf(']') >= 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unsupported policy DN");
+        }
+        int options = (previousOptions & ~3) | (enabled ? 0 : 1) | (enforced ? 2 : 0);
+        entries.add(order - 1, "[LDAP://" + dn + ";" + options + "]");
+        return String.join("", entries);
+    }
+
+    private static Dn parsePolicyDn(String value) {
+        if (value == null || value.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "A distinguished name is required");
+        }
+        try {
+            return new Dn(value);
+        } catch (org.apache.directory.api.ldap.model.exception.LdapInvalidDnException exception) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid distinguished name", exception);
+        }
+    }
+
+    public GroupPolicyInheritanceReport getGroupPolicyInheritanceReport(
+            String targetDn, String siteDn, String computerHost, String userDn, LoopbackMode requestedMode)
+            throws LdapException {
+        Entry user = resolvePolicyUser(userDn);
+        String reportUser = user == null ? null : user.getDn().getName();
+        Set<String> userSids = user == null ? Set.of() : policyAccountSids(user);
+        PolicyComputer selectedComputer = resolvePolicyComputer(computerHost);
+        String computer = selectedComputer == null ? null : selectedComputer.host();
+        Dn target = parsePolicyDn(targetDn);
+        GroupPolicyTargetDto site = siteDn == null || siteDn.isBlank() ? null : getGroupPolicyTarget(siteDn);
+        if (site != null && site.supportsInheritance()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "The site DN must identify an AD site");
+        }
+        String reportSite = site == null ? null : site.targetDn();
+        var targetLinks = collectGroupPolicyInheritance(target, site);
+        LoopbackMode mode = resolveLoopbackMode(requestedMode, user, selectedComputer);
+        List<ScopedPolicyLink> links;
+        if (mode == LoopbackMode.MERGE || mode == LoopbackMode.REPLACE) {
+            var userLinks = mode == LoopbackMode.MERGE
+                    ? collectGroupPolicyInheritance(user.getDn().getParent(), site, false) : List.<GroupPolicyLinkDto>of();
+            var computerLinks = collectGroupPolicyInheritance(selectedComputer.dn().getParent(), site, false);
+            links = loopbackLinks(mode, userLinks, computerLinks);
+        } else {
+            links = reportTargetLinks(targetLinks, selectedComputer != null);
+        }
+        var rows = new ArrayList<GroupPolicyInheritanceReport.Row>(links.size() + 1);
+        if (computer != null) {
+            var credentials = policyCredentials();
+            var sid = user == null ? null : user.get("objectSid");
+            String userSid = sid == null ? null : GroupPolicyApplyPermissions.decodeSid(sid.getBytes());
+            rows.add(GroupPolicyLocalRsop.read(computer, credentials.principal(), credentials.password(), user != null, userSid));
+        }
+        if (links.isEmpty()) {
+            return new GroupPolicyInheritanceReport(target.getName(), reportSite, reportUser, computer, mode, rows);
+        }
+
+        Map<javax.naming.ldap.LdapName, Entry> policies = new HashMap<>();
+        var policyBase = new Dn("CN=Policies,CN=System," + baseDn.getName());
+        for (Entry entry : search(policyBase, "(objectClass=groupPolicyContainer)", SearchScope.ONELEVEL,
+                null, GroupPolicyApplyPermissions.daclOnly(), "displayName", "flags", "versionNumber",
+                "gPCWQLFilter", "gPCUserExtensionNames", "gPCMachineExtensionNames", "nTSecurityDescriptor")) {
+            var key = policyDnKey(entry.getDn().getName());
+            if (key != null) policies.put(key, entry);
+        }
+        var filters = new HashMap<String, WmiFilter>();
+        for (var scoped : links) {
+            var link = scoped.link();
+            Entry policy = policies.get(policyDnKey(link.policyDn()));
+            var displayName = policy == null ? null : policy.get("displayName");
+            Long flags = policyNumber(policy, "flags");
+            Long version = policyNumber(policy, "versionNumber");
+            Integer userVersion = version == null ? null : (int) (version >>> 16) & 0xffff;
+            Integer computerVersion = version == null ? null : (int) (version & 0xffff);
+            var userExtensions = policy == null ? null : policy.get("gPCUserExtensionNames");
+            var computerExtensions = policy == null ? null : policy.get("gPCMachineExtensionNames");
+            var filter = policy == null ? null : policy.get("gPCWQLFilter");
+            WmiFilter wmi = reportWmiFilter(filter == null ? null : filter.getString(), filters, computer);
+            var descriptor = policy == null ? null : policy.get("nTSecurityDescriptor");
+            var permissions = GroupPolicyApplyPermissions.read(descriptor == null ? null : descriptor.getBytes());
+            Boolean userEnabled = flags == null ? null : (flags & 1) == 0;
+            Boolean computerEnabled = flags == null ? null : (flags & 2) == 0;
+            EffectiveApply effective = user == null ? null : GroupPolicyApplyPermissions.effective(permissions, userSids);
+            EffectiveApply computerEffective = selectedComputer == null ? null
+                    : GroupPolicyApplyPermissions.effective(permissions, selectedComputer.tokenSids());
+            Applicability applicability = user == null || selectedComputer == null ? null
+                    : mode == LoopbackMode.UNAVAILABLE ? Applicability.UNDETERMINED
+                    : evaluateSectionApplicability(userEnabled, userVersion,
+                            userExtensions == null ? null : userExtensions.getString(), effective, wmi.status());
+            Applicability computerApplicability = selectedComputer == null || scoped.source() == PolicySource.USER
+                    ? null : evaluateSectionApplicability(computerEnabled, computerVersion,
+                            computerExtensions == null ? null : computerExtensions.getString(), computerEffective, wmi.status());
+            rows.add(new GroupPolicyInheritanceReport.Row(link,
+                    displayName == null ? null : displayName.getString(),
+                    userEnabled,
+                    computerEnabled,
+                    userVersion,
+                    computerVersion, wmi,
+                    permissions, effective, applicability, computerEffective, computerApplicability, scoped.source(), null));
+        }
+        return new GroupPolicyInheritanceReport(target.getName(), reportSite, reportUser, computer, mode, rows);
+    }
+
+    static javax.naming.ldap.LdapName policyDnKey(String dn) {
+        try {
+            return new javax.naming.ldap.LdapName(dn);
+        } catch (javax.naming.InvalidNameException exception) {
+            return null;
+        }
+    }
+
+    record ScopedPolicyLink(GroupPolicyLinkDto link, PolicySource source) {}
+
+    static List<ScopedPolicyLink> reportTargetLinks(List<GroupPolicyLinkDto> links, boolean processingOrder) {
+        if (!processingOrder) {
+            return links.stream().map(link -> new ScopedPolicyLink(link, null)).toList();
+        }
+        var result = new ArrayList<ScopedPolicyLink>(links.size());
+        appendPolicyPass(result, links, null);
+        return result;
+    }
+
+    static List<ScopedPolicyLink> loopbackLinks(LoopbackMode mode, List<GroupPolicyLinkDto> userLinks,
+                                                  List<GroupPolicyLinkDto> computerLinks) {
+        var result = new ArrayList<ScopedPolicyLink>();
+        if (mode == LoopbackMode.MERGE) appendPolicyPass(result, userLinks, PolicySource.USER);
+        appendPolicyPass(result, computerLinks, PolicySource.COMPUTER);
+        return result;
+    }
+
+    private static void appendPolicyPass(List<ScopedPolicyLink> result, List<GroupPolicyLinkDto> links,
+                                         PolicySource source) {
+        // The inheritance collector visits the nearest scope first. Each policy pass processes
+        // non-enforced links in reverse order, then enforced links in their collected order.
+        for (var link : links.reversed()) {
+            if (!link.enforced()) result.add(new ScopedPolicyLink(link, source));
+        }
+        for (var link : links) {
+            if (link.enforced()) result.add(new ScopedPolicyLink(link, source));
+        }
+    }
+
+    private LoopbackMode resolveLoopbackMode(LoopbackMode requested, Entry user, PolicyComputer computer) {
+        if (requested == LoopbackMode.UNAVAILABLE || requested != null && (user == null || computer == null)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Loopback mode requires a user and computer");
+        }
+        if (user == null || computer == null) return null;
+        if (requested != null) return requested;
+        var credentials = policyCredentials();
+        String value = GroupPolicyWinRm.execute(computer.host(), credentials.principal(), credentials.password(), """
+                $ErrorActionPreference = 'Stop'
+                $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SOFTWARE\\Policies\\Microsoft\\Windows\\System')
+                if ($null -eq $key) { '0'; exit 0 }
+                try {
+                    if ($key.GetValueNames() -notcontains 'UserPolicyMode') { '0'; exit 0 }
+                    if ($key.GetValueKind('UserPolicyMode') -eq 'DWord') { $key.GetValue('UserPolicyMode') }
+                } finally { $key.Dispose() }
+                """);
+        return switch (value) {
+            case "0" -> LoopbackMode.NORMAL;
+            case "1" -> LoopbackMode.MERGE;
+            case "2" -> LoopbackMode.REPLACE;
+            default -> LoopbackMode.UNAVAILABLE;
+        };
+    }
+
+    static Applicability evaluateApplicability(Boolean sectionEnabled, EffectiveApply access, WmiFilter.Status wmi) {
+        if (Boolean.FALSE.equals(sectionEnabled) || access == EffectiveApply.DENIED || wmi == WmiFilter.Status.NO_MATCH) {
+            return Applicability.DOES_NOT_APPLY;
+        }
+        if (Boolean.TRUE.equals(sectionEnabled) && access == EffectiveApply.ALLOWED
+                && (wmi == WmiFilter.Status.MATCH || wmi == WmiFilter.Status.NOT_REPORTED)) {
+            return Applicability.APPLIES;
+        }
+        return Applicability.UNDETERMINED;
+    }
+
+    static Applicability evaluateSectionApplicability(Boolean sectionEnabled, Integer version, String extensions,
+                                                     EffectiveApply access, WmiFilter.Status wmi) {
+        if (extensions == null || extensions.isBlank()) {
+            if (version == null) {
+                // Without either attribute, the LDAP data does not establish that the section contains settings.
+                return evaluateApplicability(Boolean.FALSE.equals(sectionEnabled) ? false : null, access, wmi);
+            }
+            if (version == 0) return Applicability.DOES_NOT_APPLY;
+        }
+        // A zero version can result from counter rollover when extensions are still registered.
+        return evaluateApplicability(sectionEnabled, access, wmi);
+    }
+
+    private Entry resolvePolicyUser(String userDn) throws LdapException {
+        if (userDn == null || userDn.isBlank()) return null;
+        Dn dn = parsePolicyDn(userDn);
+        if (!dn.isDescendantOf(baseDn) || dn.equals(baseDn)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Expected a user DN in this domain");
+        }
+        var entries = searchWithAttributes(dn, "(&(objectClass=user)(objectCategory=person))",
+                SearchScope.OBJECT, "objectSid", "tokenGroups", "sIDHistory");
+        if (entries.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found");
+        return entries.getFirst();
+    }
+
+    private static Set<String> policyAccountSids(Entry entry) {
+        var groups = entry.get("tokenGroups");
+        var account = entry.get("objectSid");
+        if (groups == null || groups.size() == 0 || account == null) return Set.of();
+
+        var sids = new HashSet<>(Set.of("S-1-1-0", "S-1-5-11"));
+        for (var attribute : java.util.Arrays.asList(account, groups, entry.get("sIDHistory"))) {
+            if (attribute == null) continue;
+            for (var value : attribute) {
+                if (value.isHumanReadable()) return Set.of();
+                String sid = GroupPolicyApplyPermissions.decodeSid(value.getBytes());
+                if (sid == null) return Set.of();
+                sids.add(sid);
+            }
+        }
+        return sids;
+    }
+
+    private record PolicyComputer(String host, Dn dn, Set<String> tokenSids) {}
+
+    private PolicyComputer resolvePolicyComputer(String computerHost) throws LdapException {
+        if (computerHost == null || computerHost.isBlank()) return null;
+        String host = computerHost.strip().toLowerCase(Locale.ROOT);
+        if (host.length() > 253 || !host.matches("[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?")
+                || !host.endsWith("." + domainName.toLowerCase(Locale.ROOT))) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Expected the DNS name of a computer in this domain");
+        }
+        String filter = "(&(objectClass=computer)(dNSHostName=" + host + "))";
+        var computers = searchWithAttributes(baseDn, filter, SearchScope.SUBTREE, "1.1");
+        if (computers.size() != 1) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Expected the DNS name of a computer in this domain");
+        }
+        // Active Directory computes tokenGroups for a base-object search.
+        var accounts = searchWithAttributes(computers.getFirst().getDn(), filter, SearchScope.OBJECT,
+                "objectSid", "tokenGroups", "sIDHistory");
+        return new PolicyComputer(host, computers.getFirst().getDn(), accounts.isEmpty() ? Set.of() : policyAccountSids(accounts.getFirst()));
+    }
+
+    private WmiFilter reportWmiFilter(String reference, Map<String, WmiFilter> filters, String computer) throws LdapException {
+        if (reference == null || reference.isBlank()) return parseWmiFilterReference(reference);
+        WmiFilter cached = filters.get(reference);
+        if (cached != null) return cached;
+
+        WmiFilter parsed = parseWmiFilterReference(reference);
+        WmiFilter result = parsed;
+        if (domainName.equalsIgnoreCase(parsed.domain())) {
+            String id = parsed.id().toString().toUpperCase(Locale.ROOT);
+            Dn dn = new Dn("CN={" + id + "},CN=SOM,CN=WMIPolicy,CN=System," + baseDn.getName());
+            var entries = searchWithAttributes(dn, "(objectClass=msWMI-Som)", SearchScope.OBJECT, "msWMI-Name", "msWMI-Parm2");
+            if (!entries.isEmpty()) {
+                var name = entries.getFirst().get("msWMI-Name");
+                var definition = entries.getFirst().get("msWMI-Parm2");
+                var status = computer == null ? WmiFilter.Status.CONFIGURED
+                        : evaluateWmiFilter(computer, definition == null ? null : definition.getString());
+                result = new WmiFilter(status, parsed.domain(), parsed.id(),
+                        name == null ? null : name.getString());
+            }
+        }
+        filters.put(reference, result);
+        return result;
+    }
+
+    private WmiFilter.Status evaluateWmiFilter(String computer, String definition) {
+        var credentials = policyCredentials();
+        return GroupPolicyWql.evaluate(computer, credentials.principal(), credentials.password(), definition);
+    }
+
+    private record PolicyCredentials(String principal, String password) {}
+
+    private PolicyCredentials policyCredentials() {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        String username = authentication.getName();
+        String service = normalizeService(authentication.getDetails() instanceof String details ? details : null);
+        String password = vaultService.getPassword(service, username);
+        if (password == null && !"legacy".equals(service)) {
+            password = vaultService.getPassword(username);
+        }
+        String principal = username.contains("@") || username.contains("\\")
+                ? username : username + "@" + domainName;
+        return new PolicyCredentials(principal, password);
+    }
+
+    private static final java.util.regex.Pattern WMI_FILTER_REFERENCE = java.util.regex.Pattern.compile(
+            "^\\[([A-Za-z0-9.-]{1,253});\\{([0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12})};[^;\\[\\]]*\\]$");
+
+    static WmiFilter parseWmiFilterReference(String reference) {
+        if (reference == null || reference.isBlank()) {
+            return new WmiFilter(WmiFilter.Status.NOT_REPORTED, null, null, null);
+        }
+        var match = WMI_FILTER_REFERENCE.matcher(reference.strip());
+        if (!match.matches()) return new WmiFilter(WmiFilter.Status.INVALID_REFERENCE, null, null, null);
+        return new WmiFilter(WmiFilter.Status.UNRESOLVED, match.group(1).toLowerCase(Locale.ROOT),
+                UUID.fromString(match.group(2)), null);
+    }
+
+    private static Long policyNumber(Entry policy, String attribute) throws LdapException {
+        var value = policy == null ? null : policy.get(attribute);
+        if (value == null) return null;
+        try {
+            long number = Long.parseLong(value.getString());
+            return number < Integer.MIN_VALUE || number > 0xffffffffL ? null : number;
+        } catch (NumberFormatException exception) {
+            return null;
+        }
+    }
+
+    public List<GroupPolicyLinkDto> getGroupPolicyInheritance(String targetDn) throws LdapException {
+        return collectGroupPolicyInheritance(parsePolicyDn(targetDn), null);
+    }
+
+    private List<GroupPolicyLinkDto> collectGroupPolicyInheritance(Dn target, GroupPolicyTargetDto site) throws LdapException {
+        return collectGroupPolicyInheritance(target, site, true);
+    }
+
+    private List<GroupPolicyLinkDto> collectGroupPolicyInheritance(Dn target, GroupPolicyTargetDto site,
+                                                                   boolean requireScope) throws LdapException {
+        if (!target.equals(baseDn) && !target.isDescendantOf(baseDn)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Target is outside the AD search base");
+        }
+        List<GroupPolicyLinkDto> result = new ArrayList<>();
+        boolean inheritanceBlocked = false;
+        for (Dn current = target; current.size() >= baseDn.size(); current = current.getParent()) {
+            List<Entry> scopes = searchWithAttributes(current,
+                    "(|(objectClass=domainDNS)(objectClass=organizationalUnit))",
+                    SearchScope.OBJECT, "gPLink", "gPOptions");
+            if (scopes.isEmpty()) {
+                if (requireScope && current.equals(target)) {
+                    throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Domain or OU not found");
+                }
+                continue;
+            }
+
+            Entry scope = scopes.getFirst();
+            if (scope.get("gPLink") != null) {
+                result.addAll(inheritedPolicyLinks(
+                        parseGroupPolicyLinks(current.getName(), scope.get("gPLink").getString()), inheritanceBlocked));
+            }
+            if (scope.get("gPOptions") != null) {
+                inheritanceBlocked |= (Integer.parseInt(scope.get("gPOptions").getString()) & 1) != 0;
+            }
+        }
+        if (site != null) result.addAll(inheritedPolicyLinks(site.links(), inheritanceBlocked));
+        return result;
+    }
+
+    static List<GroupPolicyLinkDto> inheritedPolicyLinks(List<GroupPolicyLinkDto> links, boolean blocked) {
+        return links.stream().filter(link -> link.enabled() && (!blocked || link.enforced())).toList();
+    }
+
+    private static final java.util.regex.Pattern GROUP_POLICY_LINK = java.util.regex.Pattern.compile("\\[LDAP://([^\\]]+);([0-9]+)\\]",
+                java.util.regex.Pattern.CASE_INSENSITIVE);
+
+    static List<GroupPolicyLinkDto> parseGroupPolicyLinks(String targetDn, String value) {
+        var matcher = GROUP_POLICY_LINK.matcher(value);
+        List<GroupPolicyLinkDto> links = new ArrayList<>();
+        while (matcher.find()) {
+            int options = Integer.parseInt(matcher.group(2));
+            links.add(new GroupPolicyLinkDto(matcher.group(1), targetDn, links.size() + 1,
+                    (options & 1) == 0, (options & 2) != 0));
+        }
+        return links;
+    }
+
     @SneakyThrows
     public List<Entry> searchWithAttributes(String filter, String... attributes) {
         return search(baseDn, filter, SearchScope.SUBTREE, null, attributes);
@@ -265,6 +1053,11 @@ public class LdapService {
 
     @SneakyThrows
     public List<Entry> search(Dn dn, String filter, SearchScope searchScope, Sort sort, String... attributes) {
+        return search(dn, filter, searchScope, sort, null, attributes);
+    }
+
+    private List<Entry> search(Dn dn, String filter, SearchScope searchScope, Sort sort, Control control,
+                               String... attributes) {
         return executeAsUser(conn -> {
             List<Entry> list = new ArrayList<>();
             int pageSize = 100;
@@ -275,6 +1068,7 @@ public class LdapService {
             searchRequest.setScope(searchScope);
             searchRequest.addAttributes(attributes);
             searchRequest.setTimeLimit(0);
+            if (control != null) searchRequest.addControl(control);
 
             // 1. Настройка сортировки
             String sortKey = "cn";
@@ -407,13 +1201,21 @@ public class LdapService {
     @SneakyThrows
     public void add(Entry entry) {
         Entry after = entry.clone();
-        executeAsUser(conn -> {
+        var response = executeAsUser(conn -> {
             AddRequest addRequest = new AddRequestImpl();
             addRequest.setEntry(entry);
             addRequest.addControl(new ManageDsaITImpl());
-            conn.add(addRequest);
-            return null;
+            return conn.add(addRequest);
         });
+        if (response == null || response.getLdapResult() == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Directory did not confirm creation");
+        }
+        switch (response.getLdapResult().getResultCode()) {
+            case SUCCESS -> { }
+            case ENTRY_ALREADY_EXISTS -> throw new ResponseStatusException(HttpStatus.CONFLICT, "Entry already exists");
+            case INSUFFICIENT_ACCESS_RIGHTS -> throw new ResponseStatusException(HttpStatus.FORBIDDEN, "AD denied creation");
+            default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "AD rejected creation");
+        }
         changeJournalService.record("Created", null, after, entry.getDn().getName());
     }
 
@@ -474,6 +1276,31 @@ public class LdapService {
         });
         Entry after = readEntry(dn);
         changeJournalService.record("Changed", before, after, dn);
+    }
+
+    void updateAdPassword(ModifyRequest request) {
+        var response = executeAsUser(conn -> conn.modify(request));
+        if (!isSuccessful(response)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "AD rejected the password reset");
+        }
+    }
+
+    boolean updateAccountControl(Entry before, int current, int next) {
+        var request = new ModifyRequestImpl();
+        request.setName(before.getDn());
+        // Check the previous value in the same LDAP operation as the write.
+        request.remove("userAccountControl", Integer.toString(current));
+        request.add("userAccountControl", Integer.toString(next));
+        var response = executeAsUser(conn -> conn.modify(request));
+        if (!isSuccessful(response)) return false;
+        String dn = before.getDn().getName();
+        changeJournalService.record("Changed", before, readEntry(dn), dn);
+        return true;
+    }
+
+    Entry requireEntry(Dn dn) {
+        return search(dn, "(objectClass=*)", SearchScope.OBJECT).stream()
+                .findFirst().orElseThrow(() -> new IllegalStateException("Created entry is not readable"));
     }
 
     private Entry readEntry(String dn) {
@@ -546,7 +1373,6 @@ public class LdapService {
     }
 
     @SneakyThrows
-    @Cacheable(value = "ldap_audit", key = "{#filters}")
     public List<AuditDto> getAuditList(Map<String, String> filters) {
 
         LocalDate startDateFilter = filters.get("startDate") != null ? LocalDate.parse(filters.get("startDate")) : LocalDate.now();
@@ -571,22 +1397,13 @@ public class LdapService {
                 Value whenCreatedValue = entry.get("whencreated") != null ? entry.get("whencreated").get() : null;
                 Value whenChangedValue = entry.get("whenchanged") != null ? entry.get("whenchanged").get() : null;
 
-                if (whenCreatedValue != null && whenChangedValue != null) {
-
-                    String whenCreated = whenCreatedValue.getString();
-                    String whenChanged = whenChangedValue.getString();
-
-                    DateTimeFormatter formatter = DateTimeFormatter.ofPattern("yyyyMMddHHmmss'.0Z'");
-
-                    item.setWhenCreated(LocalDateTime.parse(whenCreated, formatter));
-                    item.setWhenChanged(LocalDateTime.parse(whenChanged, formatter));
-
-                    String action = item.getWhenChanged().isAfter(item.getWhenCreated()) ? "Changed" : "Created";
-                    item.setAction(action);
-
-                    content.add(item);
+                var formatter = DateTimeFormatter.ofPattern("yyyyMMddHHmmss'.0Z'");
+                if (whenCreatedValue != null) item.setWhenCreated(LocalDateTime.parse(whenCreatedValue.getString(), formatter));
+                if (whenChangedValue != null) item.setWhenChanged(LocalDateTime.parse(whenChangedValue.getString(), formatter));
+                if (item.getWhenCreated() != null && item.getWhenChanged() != null) {
+                    item.setAction(item.getWhenChanged().isAfter(item.getWhenCreated()) ? "Changed" : "Created");
                 }
-
+                content.add(item);
             }
         }
         String nameFilter = filters.getOrDefault("name", "");
@@ -599,7 +1416,7 @@ public class LdapService {
                         || !item.getDistinguishedName().toLowerCase().contains(distinguishedNameFilter.toLowerCase())))
                 || (!actionFilter.isBlank() && !actionFilter.equalsIgnoreCase("All")
                         && (item.getAction() == null || !item.getAction().equalsIgnoreCase(actionFilter))));
-        content.sort(Comparator.comparing(AuditDto::getWhenChanged).reversed());
+        content.sort(Comparator.comparing(AuditDto::getWhenChanged, Comparator.nullsLast(Comparator.reverseOrder())));
         return content;
     }
 
@@ -824,19 +1641,22 @@ public class LdapService {
                     failures.add(distinguishedName);
                     continue;
                 }
-                Dn sourceDn = new Dn(distinguishedName);
-                String movedDistinguishedName = sourceDn.getRdn().getName() + "," + targetContainerDistinguishedName;
-                boolean success = executeAsUser(conn -> {
-                    conn.move(sourceDn, new Dn(targetContainerDistinguishedName));
-                    Entry after = readEntry(movedDistinguishedName);
-                    changeJournalService.record("Changed", before, after, movedDistinguishedName);
-                    return true;
-                });
-                if (success) {
-                    updated++;
-                } else {
+                Dn sourceDn = before.getDn();
+                Dn parent = targetContainer.getDn();
+                var request = new ModifyDnRequestImpl();
+                request.setName(sourceDn);
+                request.setNewRdn(sourceDn.getRdn());
+                request.setNewSuperior(parent);
+                request.setDeleteOldRdn(true);
+                var response = executeAsUser(conn -> conn.modifyDn(request));
+                if (response == null || response.getLdapResult() == null
+                        || response.getLdapResult().getResultCode() != ResultCodeEnum.SUCCESS) {
                     failures.add(distinguishedName);
+                    continue;
                 }
+                String movedDistinguishedName = sourceDn.getRdn().getName() + "," + parent.getName();
+                changeJournalService.record("Changed", before, readEntry(movedDistinguishedName), movedDistinguishedName);
+                updated++;
             } catch (Exception exception) {
                 failures.add(distinguishedName);
             }
@@ -880,15 +1700,25 @@ public class LdapService {
         if (freeIpa.enabled()) return authenticateFreeIpa(username, password, serviceContext);
         if (openLdap.enabled()) return authenticateOpenLdap(username, password, serviceContext);
 
-        return execute(conn -> {
-            conn.bind(userConnectionManager.createBindRequest(username, password));
-            Entry account = findBoundAccount(conn, username);
-            List<String> groups = memberOf(account);
-            List<String> roles = rolePolicy.roles(username, groups, defaultNamingContext);
-            vaultService.savePassword(serviceContext, username, password);
-            String jwt = jwtService.generateToken(username, roles, serviceContext, groups);
-            return new JwtResponse(jwt, username, roles);
-        });
+        if (username == null || username.isBlank() || password == null || password.isBlank()) {
+            throw new BadCredentialsException("Missing directory credentials");
+        }
+        try {
+            return withConnection(conn -> {
+                bindAccount(conn, userConnectionManager.createBindRequest(username, password));
+                Entry account = findBoundAccount(conn, username);
+                List<String> groups = memberOf(account);
+                List<String> roles = rolePolicy.roles(username, groups, defaultNamingContext);
+                vaultService.savePassword(serviceContext, username, password);
+                userConnectionManager.retireConnection(serviceContext, username);
+                String jwt = jwtService.generateToken(username, roles, serviceContext, groups);
+                return new JwtResponse(jwt, username, roles);
+            });
+        } catch (BadCredentialsException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            throw new AuthenticationServiceException("Active Directory authentication service unavailable", ex);
+        }
     }
 
     private JwtResponse authenticateFreeIpa(String login, String password, String service) {
@@ -916,19 +1746,50 @@ public class LdapService {
         }
     }
 
+    @org.springframework.beans.factory.annotation.Value("${directory.openldap.lookup-dn:}")
+    private String lookupDn;
+    @org.springframework.beans.factory.annotation.Value("${directory.openldap.lookup-password:}")
+    private String lookupPassword;
+
+    void checkLookupAccount(Dn dn) throws Exception {
+        if (lookupDn != null && !lookupDn.isBlank()
+                && new javax.naming.ldap.LdapName(lookupDn).equals(new javax.naming.ldap.LdapName(dn.getName()))) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "The configured lookup account cannot be moved");
+        }
+    }
+
+    private Dn loginDn(LdapConnection connection, String login) throws Exception {
+        Dn direct = openLdap.userDn(login);
+        if (!openLdap.nested(false)) return direct;
+        if (lookupDn != null && !lookupDn.isBlank()) {
+            if (lookupPassword == null || lookupPassword.isBlank()) {
+                throw new AuthenticationServiceException("Missing OpenLDAP lookup credentials");
+            }
+            bindCatalogUser(connection, new Dn(lookupDn), lookupPassword);
+        } else {
+            connection.anonymousBind();
+        }
+        try {
+            return openLdap.resolve(connection, direct, false);
+        } catch (ResponseStatusException ambiguous) {
+            throw new BadCredentialsException("OpenLDAP account cannot be uniquely identified");
+        }
+    }
+
     private JwtResponse authenticateOpenLdap(String login, String password, String service) {
         if (password == null || password.isBlank() || !service.matches("[a-z0-9_-]{1,64}")) {
             throw new BadCredentialsException("Invalid OpenLDAP credentials");
         }
         try {
             return withConnection(connection -> {
-                Dn requestedDn = openLdap.userDn(login);
+                Dn requestedDn = loginDn(connection, login);
                 bindCatalogUser(connection, requestedDn, password);
-                Entry account = connection.lookup(requestedDn, "objectClass");
+                Entry account = connection.lookup(requestedDn, "objectClass", "entryUUID");
                 String username = openLdap.accountName(account);
+                String entryId = openLdapEntryId(account);
                 List<String> roles = openLdap.roles(connection, account.getDn());
-                vaultService.savePassword(service, openLdapPasswordKey(username), password);
-                return new JwtResponse(jwtService.generateOpenLdapToken(username, roles, service), username, roles);
+                vaultService.savePassword(service, openLdapPasswordKey(entryId), password);
+                return new JwtResponse(jwtService.generateOpenLdapToken(username, roles, service, entryId), username, roles);
             });
         } catch (BadCredentialsException exception) {
             throw exception;
@@ -938,7 +1799,11 @@ public class LdapService {
     }
 
     private void bindCatalogUser(LdapConnection connection, Dn dn, String password) throws LdapException {
-        BindResponse response = connection.bind(userConnectionManager.createBindRequest(dn.getName(), password));
+        bindAccount(connection, userConnectionManager.createBindRequest(dn.getName(), password));
+    }
+
+    static void bindAccount(LdapConnection connection, BindRequest request) throws LdapException {
+        BindResponse response = connection.bind(request);
         ResultCodeEnum result = response.getLdapResult().getResultCode();
         if (result == ResultCodeEnum.INVALID_CREDENTIALS || result == ResultCodeEnum.UNWILLING_TO_PERFORM) {
             throw new BadCredentialsException("Invalid LDAP credentials");
@@ -954,11 +1819,25 @@ public class LdapService {
         String username = authentication.getName();
 
         try {
-            String password = openLdap.enabled()
-                    ? catalogPassword(service, openLdapPasswordKey(username)) : freeIpaPassword(service, username);
+            if (openLdap.enabled()) {
+                if (!(authentication.getDetails() instanceof JwtService.JwtPrincipal principal) || principal.entryId() == null) {
+                    throw new BadCredentialsException("OpenLDAP session has no entry identity");
+                }
+                String password = catalogPassword(principal.service(), openLdapPasswordKey(principal.entryId()));
+                return withConnection(connection -> {
+                    Dn dn = loginDn(connection, username);
+                    bindCatalogUser(connection, dn, password);
+                    Entry account = connection.lookup(dn, "objectClass", "entryUUID");
+                    if (!principal.entryId().equals(openLdapEntryId(account))
+                            || !openLdap.roles(connection, dn).containsAll(principal.roles())) {
+                        throw new BadCredentialsException("OpenLDAP identity or roles changed");
+                    }
+                    return operation.execute(connection);
+                });
+            }
+            String password = freeIpaPassword(service, username);
             return withConnection(connection -> {
-                Dn dn = openLdap.enabled() ? openLdap.userDn(username) : freeIpa.userDn(username);
-                bindCatalogUser(connection, dn, password);
+                bindCatalogUser(connection, freeIpa.userDn(username), password);
                 return operation.execute(connection);
             });
         } catch (BadCredentialsException exception) {
@@ -983,9 +1862,20 @@ public class LdapService {
         return password;
     }
 
-    private static String openLdapPasswordKey(String username) {
-        return "openldap:" + Base64.getUrlEncoder().withoutPadding()
-                .encodeToString(username.getBytes(StandardCharsets.UTF_8));
+    private static String openLdapEntryId(Entry account) throws LdapException {
+        var id = account == null ? null : account.get("entryUUID");
+        if (id == null || id.size() != 1) {
+            throw new BadCredentialsException("OpenLDAP entryUUID is unavailable");
+        }
+        try {
+            return UUID.fromString(id.getString()).toString();
+        } catch (IllegalArgumentException exception) {
+            throw new BadCredentialsException("Invalid OpenLDAP entryUUID", exception);
+        }
+    }
+
+    private static String openLdapPasswordKey(String entryId) {
+        return "openldap:entry:" + entryId;
     }
 
     private Entry findBoundAccount(LdapConnection connection, String username) throws Exception {

@@ -57,8 +57,11 @@ class ScheduledCustomReportTest {
         var service = service(users, directory, "test-read-token");
         var config = service.save(config());
         Instant due = LocalDateTime.of(2026, 12, 1, 8, 0).atZone(ZoneId.systemDefault()).toInstant();
-        service.runDueReportsAt(due);
-        service.runDueReportsAt(due);
+        service.runDueReportsAt(due.minusMillis(1));
+        assertTrue(service.runs().isEmpty());
+        service.runDueReportsAt(due.plusSeconds(15));
+        service.runDueReportsAt(due.plusSeconds(30));
+        service.runDueReportsAt(due.plusSeconds(45));
 
         var runs = service.runs();
         assertEquals(1, runs.size());
@@ -242,6 +245,19 @@ class ScheduledCustomReportTest {
             assertTrue(directory.entries(category, "test-read-token", "", new String[]{"cn"}).isEmpty());
         }
         server.verify();
+    }
+
+    @org.junit.jupiter.api.Test
+    void adSchedulesCannotRunUnderAnotherDirectory() {
+        for (var provider : List.of(com.sysadminanywhere.common.directory.DirectoryProvider.OPENLDAP,
+                com.sysadminanywhere.common.directory.DirectoryProvider.FREEIPA)) {
+            var service = service(mock(UsersService.class), "");
+            org.springframework.test.util.ReflectionTestUtils.setField(service, "provider", provider);
+            org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class, () -> service.runNow("existing"));
+            org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class, () -> service.save(null));
+            service.runDueReportsAt(java.time.Instant.now());
+            org.junit.jupiter.api.Assertions.assertTrue(service.runs().isEmpty());
+        }
     }
 
     private ScheduledReportService service(UsersService users, String token) {

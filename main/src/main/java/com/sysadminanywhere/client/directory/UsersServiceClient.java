@@ -44,6 +44,9 @@ public interface UsersServiceClient {
     @DeleteExchange("/api/users")
     void delete(@RequestParam String distinguishedName);
 
+    @PostExchange("/api/users/unlock")
+    void unlock(@RequestParam String distinguishedName);
+
     @PostExchange("/api/users/resetpassword")
     ResponseEntity<?> resetPassword(@RequestBody ResetPasswordDto resetPasswordDto);
 

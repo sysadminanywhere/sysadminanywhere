@@ -2,7 +2,7 @@ package com.sysadminanywhere.views.login;
 
 import com.sysadminanywhere.config.EntraSecurityConfiguration;
 import com.sysadminanywhere.service.LocaleService;
-import com.sysadminanywhere.views.management.EntraView;
+import com.sysadminanywhere.views.management.users.UsersView;
 import com.vaadin.flow.component.html.Anchor;
 import com.vaadin.flow.component.html.H2;
 import com.vaadin.flow.component.html.Span;
@@ -35,7 +35,7 @@ public class EntraLoginView extends VerticalLayout implements BeforeEnterObserve
     public void beforeEnter(BeforeEnterEvent event) {
         var auth = SecurityContextHolder.getContext().getAuthentication();
         if (auth != null && auth.getAuthorities().stream().anyMatch(role -> "ROLE_READER".equals(role.getAuthority()))) {
-            event.forwardTo(EntraView.class);
+            event.forwardTo(UsersView.class);
             return;
         }
         error.setVisible(event.getLocation().getQueryParameters().getParameters().containsKey("error"));

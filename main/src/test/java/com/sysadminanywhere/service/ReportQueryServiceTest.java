@@ -42,6 +42,7 @@ class ReportQueryServiceTest {
 
         assertEquals(List.of(match), data.objects());
         assertArrayEquals(new String[]{"cn", "description", "whencreated"}, data.attributes());
+        assertTrue(data.incomplete());
         assertEquals("2026-11-30 23:59:59", data.rows().getFirst().get("whencreated"));
         assertTrue(reports.csv(data).contains("\"'=1+1\",\"\",\"2026-11-30 23:59:59\""));
     }

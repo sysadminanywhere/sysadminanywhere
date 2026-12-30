@@ -5,7 +5,7 @@ services:
     image: postgres:17
     container_name: db
     environment:
-      POSTGRES_DB: ${DB_NAME}
+      POSTGRES_DB: ${DB_NAME:-sysadminanywhere}
       POSTGRES_USER: ${DB_USER}
       POSTGRES_PASSWORD: ${DB_PASSWORD}
     volumes:
@@ -51,13 +51,14 @@ services:
       - WEBHOOK_URL=http://n8n:5678/
       - GENERIC_TIMEZONE=UTC
     depends_on:
-      - db
+      db:
+        condition: service_healthy
     restart: unless-stopped
     volumes:
       - n8n_data:/home/node/.n8n
 
   directory:
-    image: sysadminanywhere/directory:${SYSADMINANYWHERE_VERSION:-5.4.0}
+    image: sysadminanywhere/directory:${SYSADMINANYWHERE_VERSION:-5.5.0}
     container_name: directory
     environment:
       SERVER_PORT: 8080
@@ -68,6 +69,11 @@ services:
       OPENLDAP_USERS_DN: ${OPENLDAP_USERS_DN:-}
       OPENLDAP_GROUPS_DN: ${OPENLDAP_GROUPS_DN:-}
       OPENLDAP_USER_RDN: ${OPENLDAP_USER_RDN:-uid}
+      OPENLDAP_USER_OBJECT_CLASS: ${OPENLDAP_USER_OBJECT_CLASS:-inetOrgPerson}
+      OPENLDAP_LOOKUP_DN: ${OPENLDAP_LOOKUP_DN:-}
+      OPENLDAP_LOOKUP_PASSWORD: ${OPENLDAP_LOOKUP_PASSWORD:-}
+      OPENLDAP_OU_BASE_DN: ${OPENLDAP_OU_BASE_DN:-}
+      OPENLDAP_POLICY_BASE_DN: ${OPENLDAP_POLICY_BASE_DN:-}
       OPENLDAP_READER_GROUP_DNS: ${OPENLDAP_READER_GROUP_DNS:-}
       LDAP_SERVER: ${LDAP_SERVER}
       LDAP_PORT: ${LDAP_PORT}
@@ -90,7 +96,7 @@ services:
       - directory_change_journal:/data
 
   inventory:
-    image: sysadminanywhere/inventory:${SYSADMINANYWHERE_VERSION:-5.4.0}
+    image: sysadminanywhere/inventory:${SYSADMINANYWHERE_VERSION:-5.5.0}
     container_name: inventory
     environment:
       PORT: 8080
@@ -102,7 +108,7 @@ services:
       DIRECTORY_SERVICE: http://directory:8080
       DIRECTORY_AUTH_MAX_ATTEMPTS: ${DIRECTORY_AUTH_MAX_ATTEMPTS:-5}
       DIRECTORY_AUTH_RETRY_DELAY_MS: ${DIRECTORY_AUTH_RETRY_DELAY_MS:-3000}
-      SCAN_CRON: ${INVENTORY_SCAN_CRON}
+      SCAN_CRON: ${INVENTORY_SCAN_CRON:-0 0 0 * * *}
       LDAP_USERNAME: ${INVENTORY_USERNAME}
       LDAP_PASSWORD: ${INVENTORY_PASSWORD}
       JWT_SECRET: ${JWT_SECRET}
@@ -117,7 +123,7 @@ services:
     restart: unless-stopped
 
   incident:
-    image: sysadminanywhere/incident:${SYSADMINANYWHERE_VERSION:-5.4.0}
+    image: sysadminanywhere/incident:${SYSADMINANYWHERE_VERSION:-5.5.0}
     container_name: incident
     environment:
       PORT: 8080
@@ -127,7 +133,7 @@ services:
       DB_USER: ${DB_USER}
       DB_PASSWORD: ${DB_PASSWORD}
       DIRECTORY_SERVICE: http://directory:8080
-      SCAN_CRON: ${WEF_SCAN_CRON}
+      SCAN_CRON: ${WEF_SCAN_CRON:-0 0 0 * * *}
       WEF_SERVER: ${WEF_SERVER}
       WEF_PORT: ${WEF_PORT}
       WEF_USERNAME: ${WEF_USERNAME}
@@ -143,7 +149,7 @@ services:
     restart: unless-stopped
 
   sysadminanywhere:
-    image: sysadminanywhere/sysadminanywhere:${SYSADMINANYWHERE_VERSION:-5.4.0}
+    image: sysadminanywhere/sysadminanywhere:${SYSADMINANYWHERE_VERSION:-5.5.0}
     container_name: sysadminanywhere
     ports:
       - "8080:8080"
@@ -153,6 +159,8 @@ services:
       ENTRA_CLIENT_ID: ${ENTRA_CLIENT_ID:-}
       ENTRA_CLIENT_SECRET: ${ENTRA_CLIENT_SECRET:-}
       ENTRA_REDIRECT_URI: ${ENTRA_REDIRECT_URI:-}
+      ENTRA_EDIT_USERS: ${ENTRA_EDIT_USERS:-false}
+      ENTRA_EDIT_GROUPS: ${ENTRA_EDIT_GROUPS:-false}
       DB_ADDRESS: db
       DB_PORT: 5432
       DB_BASE: ${DB_NAME:-sysadminanywhere}
@@ -167,10 +175,13 @@ services:
       REPORTS_SCHEDULER_CONFIG_PATH: ${REPORTS_SCHEDULER_CONFIG_PATH:-/data/scheduled-reports.json}
       REPORTS_SCHEDULER_RUNS_PATH: ${REPORTS_SCHEDULER_RUNS_PATH:-/data/scheduled-report-runs.json}
       REPORTS_DIRECTORY_API_TOKEN: ${REPORTS_DIRECTORY_API_TOKEN:-}
+      REPORTS_LDAP_USERNAME: ${REPORTS_LDAP_USERNAME:-}
+      REPORTS_LDAP_PASSWORD: ${REPORTS_LDAP_PASSWORD:-}
       REPORTS_SCHEDULER_OUTPUT_DIR: ${REPORTS_SCHEDULER_OUTPUT_DIR:-/data/scheduled-reports}
       WEBHOOKS_CONFIG_PATH: ${WEBHOOKS_CONFIG_PATH:-/data/webhooks.json}
       MAIL_HOST: ${MAIL_HOST:-}
       MAIL_PORT: ${MAIL_PORT:-587}
+      MAIL_FROM: ${MAIL_FROM:-}
       MAIL_USERNAME: ${MAIL_USERNAME:-}
       MAIL_PASSWORD: ${MAIL_PASSWORD:-}
       MAIL_SMTP_AUTH: ${MAIL_SMTP_AUTH:-true}

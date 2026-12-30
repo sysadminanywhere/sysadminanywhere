@@ -8,20 +8,75 @@ Sysadmin Anywhere is a web interface for Active Directory administration and rel
 
 ### 2.1 Login
 
-Open `/login`. The deployment's [directory provider](../README.md#environment-configuration) determines where you sign in and which workspace opens.
+Open `/login`. The deployment's [directory provider](../README.md#environment-configuration) determines how you sign in. All providers use **Management → Users** and **Management → Groups**.
 
 | Provider | Sign-in and workspace |
 | --- | --- |
 | Microsoft Active Directory | Sign in with your domain account. The dashboard opens. |
 | FreeIPA | Sign in with your FreeIPA username. Search users and groups and view direct members. Administrators with FreeIPA permissions can change account status and direct group membership. |
-| OpenLDAP | Sign in with your configured OpenLDAP username. Search users and groups and view direct members in read-only mode. |
-| Microsoft Entra ID | Use the Microsoft sign-in button. Search users and groups and view direct members in read-only mode. |
+| OpenLDAP | Sign in with your configured OpenLDAP username. Search users and groups and view direct members. Administrators with LDAP permission can manage entries and membership supported by the configured schema. |
+| Microsoft Entra ID | Use the Microsoft sign-in button. Search users and groups and view direct members. Profile editing is optional. |
 
-The interface shows actions available for the provider and your role. The rest of this guide describes the Active Directory workspace.
+The interface shows actions available for the provider and your role. The rest of this guide describes the features for Active Directory deployments.
 
 Every AD login has read access. Direct members of the domain's `Domain Admins` group can also change objects and use administrative features. Administrators can configure other group DNs or exact login names through `LDAP_ADMIN_GROUP_DNS` and `LDAP_ADMIN_USERS` in the Directory service. Readers can browse the dashboard, directory, inventory, incidents, reports, and help; editing controls and bulk selection are unavailable. WMI inventory scanning needs `LDAP_WMI_READ_USERS` set to its service login. Sign in again after a role change.
 
 If an inventory scan reports `ConnectException` for `DIRECTORY_SERVICE`, Directory is unavailable at the configured address (for local runs, normally `http://localhost:8081`). Start Directory or correct the URL. Inventory retries temporary connection failures; the number of attempts and delay are controlled by `DIRECTORY_AUTH_MAX_ATTEMPTS` and `DIRECTORY_AUTH_RETRY_DELAY_MS`.
+
+In FreeIPA, OpenLDAP and Microsoft Entra ID, open **Management → Users** or **Groups**. In FreeIPA and OpenLDAP, as in AD, click a row once to open the card. Administrators can use checkboxes to select rows without opening a card. Single-entry actions require exactly one checked row. In Microsoft Entra ID, select a row and click **Details**, or double-click the row. Opening a card retrieves the entry again from the configured directory. OpenLDAP displays readable attributes, including multiple email addresses, the DN, object classes and POSIX fields. Entra ID retrieves the user or group by Microsoft Graph ID and displays the basic details available to your account. If the directory denies access, the application reports the error and keeps the search results. Open the group card to view direct members. In FreeIPA and OpenLDAP, administrators can also check one group to see its members below the grid. The OpenLDAP password policy is available from the user card. Entra ID supports previous and next pages for both results and members. FreeIPA and OpenLDAP show search results and direct members in pages of 100 rows. Search retrieves up to 1,000 entries. Refine the query if the results are incomplete. A new search, changing pages or returning from a card clears the checkboxes. Moving between pages, including back to the first page, keeps the results of the last request. Run the search again to update the list. Use **Refresh** on the group card to reload direct members. The 1,000-entry search limit does not truncate the membership list returned by the directory.
+
+In FreeIPA, administrators with directory permissions can select users with checkboxes and enable or disable them from the **⋯** menu. Review the names before confirming and check the result for each account afterwards. A new search clears selection. **No data** means the account state is unknown. If a change could not be confirmed, check the account before retrying.
+
+In FreeIPA and OpenLDAP, administrators can select users, open **⋯**, and add them to or remove them from a group. Enter the target group name and review the selection before confirming. This affects direct membership only. A nested group may still grant access. OpenLDAP POSIX groups require one readable `uid` value per selected user. The schema may prevent removing the last member.
+
+**Retry rejected changes** asks for confirmation again for explicitly rejected entries only. If the response was lost or processing stopped, check the records first. Successful and skipped operations are excluded from the retry.
+
+**Similar names and hidden fields.** In FreeIPA and OpenLDAP, check the login or group name before editing. A field missing from a card may be hidden by directory permissions. If an identifier is unavailable, blank or has multiple values, the application skips the row and shows a warning. If an entry is deleted while you edit it, copy any draft values you need and run the search again.
+
+**Top menu actions.** In FreeIPA and OpenLDAP, administrators can select **New** next to **Refresh** in the list. On a user or group card, select **Edit** beside the link back to the list. Readers do not see these actions.
+
+**OpenLDAP search.** With `OPENLDAP_USER_RDN=cn`, sign in with the CN. You can also search by Unix login (`uid`) even if it differs from the CN. On a `posixAccount` card, `uid` is the Unix login and `uidNumber` is the numeric ID. In this configuration the CN identifies the entry and is read-only in the editor.
+
+**Move an OpenLDAP entry.** Select one user or group in the list and choose **Move to OU**. Check the current DN, enter the full destination OU DN under the corresponding base and confirm. For example, a user under `ou=people,dc=example,dc=test` can move to `ou=east,ou=people,dc=example,dc=test`. The name stays the same. If the entry moved or the name is ambiguous, refresh the list and check the DN. This requires ADMIN, a configured OU branch and LDAP permissions. Check sign-in lookup and server-side reference updates for `member` and `uniqueMember` before moving. Verify sign-in and membership afterwards. POSIX `memberUid` values remain unchanged.
+
+**OpenLDAP group members.** Enter a DN for `groupOfNames` and `groupOfUniqueNames`, or a Unix login (`uid`) for `posixGroup`. When an ACL hides required membership, the card reports access denied. Effective membership may be incomplete. Server rules may still apply when no individual password policy assignment is visible.
+
+**Directory capabilities.** In OpenLDAP, select **Directory capabilities** under **Users** or **Groups** to check the user class, login attribute, OU base DN and whether your role can manage OUs and password policies. LDAP permissions can further restrict writes. Under **Users**, open **Directory schema** to search for an object class or attribute type.
+
+**Creating and restoring FreeIPA entries.** The application administrator role makes the actions available. FreeIPA permissions determine whether each operation succeeds. Creating a user or group or restoring a user clears the search on success. Use the original login to restore the user. On the test server, preserving and restoring users required permissions from the `Stage User Administrators` privilege. Check account status and group membership after restoration. FreeIPA restored membership in `ipausers` only. Review any other memberships before adding them back.
+
+**Refresh and permissions.** In Active Directory, FreeIPA and OpenLDAP, use **Refresh** in user and group lists and on detail pages. Readers open a row directly without a checkbox. Selecting multiple rows and editing require the application administrator role. Directory permissions determine which changes are allowed. The AD group card lists visible direct members by full distinguished name (DN). This distinguishes entries with the same name in different organizational units. The list excludes indirect members.
+
+**Keyboard navigation and retry.** In AD, FreeIPA and OpenLDAP user and group lists, press Enter in the name field to apply the filter. Tab to the rows, move between cells with the arrow keys and press Enter to open a record. Where bulk selection is available, Space toggles row selection. If a record becomes unavailable, check your permissions and choose Refresh on the card or return to the list.
+
+**Connection interruptions.** If loading fails, wait 10 seconds and choose Refresh. If the connection drops while saving, leave the dialog open and check the record in another tab. The server may have applied the change before the interruption. If your session expires, sign in again and check the record. Unsaved fields may be lost.
+
+**Import and bulk actions.** In the AD import dialog, choose a container and one CSV or XLSX file. Review the rows before importing. Removing the file clears the preview and disables import. For bulk user operations, select rows with Space and open Actions with Enter. Use arrow keys to navigate commands and Tab or Shift+Tab to move between dialog fields. Escape closes the current dialog. Available commands depend on the directory and your permissions.
+
+**Active Directory import and rollback.** Use the first row for headers. User imports require `displayName`, `firstName`, `lastName`, `accountName` and `password`. Groups require `name`, `scope` (Local, Global or Universal) and `type` (Security or Distribution). XLSX imports use the first sheet. Check the target container and each row’s status. Choose Rollback import before closing the dialog to remove all entries created successfully in that dialog. Entries with a mismatched DN or identifier are skipped. If rollback is incomplete, check the remaining entries and delete permissions.
+
+**FreeIPA and OpenLDAP import.** Open Import in Users or Groups. Copy the headers shown in the dialog into the first row of a comma-separated UTF-8 CSV or the first XLSX sheet. FreeIPA uses `accountName,firstName,lastName` for users and `name,description,posix,gidNumber` for groups. OpenLDAP user fields follow the profile and login attribute. For groups use `name,type,gidNumber,initialMember`. Supply a GID for `posixGroup` or the first member DN for `groupOfNames` and `groupOfUniqueNames`. Set passwords separately. Review the preview before importing. Invalid rows are skipped. Roll back successful creations while the dialog is open. Check entries manually if their ID or DN cannot be verified.
+
+**Directory results and errors.** “No data” means the value is missing or hidden. If results are limited or entries lack identifiers, narrow the search and check your permissions. An empty list with a warning cannot confirm that no entries exist. Sign in again after session expiry. For conflicts, reopen the entry and compare values. If a save could not be confirmed, refresh the card before retrying.
+
+**Audit, CSV and schedules.** In AD, readers can view audit entries and export accessible reports. Managing schedules requires the ADMIN application role. When date filter values are missing, the preview shows a warning and hides export and scheduling. For FreeIPA and OpenLDAP, choose Download CSV in Users or Groups. The file includes available values from all pages of the current search. Empty results, server limits and omitted identifiers disable the download. Narrow your search. AD audit and schedules are unavailable in these directories.
+
+**Editing users and groups.** Open a card and select **Edit**. Check the object name in the heading. **Save** submits changes and **Cancel** closes the form without writing. When you start editing from a card, cancelling returns you to that card. A successful write displays a notification and refreshes the card. If the server rejects an update, the form retains the draft. If the entry changed, reopen the editor to review current values.
+
+**Returning to results.** In FreeIPA and OpenLDAP, use the list menu item or the browser Back button. The application reruns the last applied search, restores sorting and opens the page containing the entry. If the entry is gone, focus returns to the search box. An unsubmitted search draft is kept separately. Sorting covers all retrieved results up to the directory limit. In AD, returning via Users or Groups in the card menu or using the browser’s Back button restores filters, sorting and position in the lazy-loaded grid. Bulk selections are cleared. Saved state is available only in the current session.
+
+User and group cards open on a separate page in all four directories. In FreeIPA, OpenLDAP and Entra ID, use the top menu to refresh the card, return to the list or edit the entry if permitted. The link includes the entry identifier. Reloading the page checks access and requests the data again. The group table shows direct members. FreeIPA shows direct and indirect relationships in separate lists. On a user card, you can distinguish direct group membership from membership through nested groups. OpenLDAP also supports viewing effective membership. In Entra ID, available data depends on Microsoft Graph permissions.
+
+In FreeIPA, OpenLDAP and Entra ID, the user header shows a large avatar with initials. Group descriptions appear below the group name when the directory supplies them.
+
+In the FreeIPA user editor, the **Name** tab contains the display name (cn), first name and last name. Open **Main** to review email, home directory and login shell. Fields with multiple values are read-only. In the group editor, you can change the description while keeping the current POSIX settings.
+
+- Active Directory provides user profile tabs and a group description.
+- FreeIPA supports single-valued profile fields, group descriptions and POSIX group IDs. Conversion to a POSIX group requires explicit selection.
+- OpenLDAP uses the configured schema. For CN-based logins, use the separate rename action. POSIX accounts require an absolute home directory path. Groups support single-valued descriptions.
+- Entra ID defaults to browsing. Editing requires the application administrator role, operator privileges and tenant consent to the corresponding delegated Graph permission. Enable `ENTRA_EDIT_USERS=true` with `User.ReadWrite.All` for users, or `ENTRA_EDIT_GROUPS=true` with `Group.ReadWrite.All` for groups. Restart Main and sign in again. Supported fields are the display name, given name and surname for cloud Member users, and display name and description for static Microsoft 365 groups and non-mail-enabled security groups. The editor excludes guests, synchronized objects, dynamic groups and role-assignable groups.
+
+The following sections describe Active Directory mode.
 
 ### 2.2 Interface Layout
 The interface consists of:
@@ -428,9 +483,15 @@ Select **Run report** to preview and download CSV. Use **My saved reports** to s
 
 ### 8.3 Scheduled reports
 
+After recovery, open the original directory workspace and download a file from the run history. If the run appears but the file is unavailable, ask the administrator to check the [report archive path](upgrade-and-recovery.md). It must match the path used before recovery.
+
 Open **Reports → Scheduled reports** (`/reports/scheduled`) as an administrator. Choose a daily or weekly run, time zone and, for weekly runs, day of the week. Existing weekly schedules default to Monday in the server time zone. Built-in templates support PDF and CSV. Reports from the builder produce CSV. Configure SMTP only if you want to send results as email attachments.
 
 For automatic runs against Active Directory, create a new API token with the `directory:read` scope under **Settings → API tokens**. Set `REPORTS_DIRECTORY_API_TOKEN` in the main application's environment. In Docker, put the value in `docker/prod/.env` and recreate the `sysadminanywhere` container. Reissue older tokens that do not retain the issuing session's directory context. **Run now** uses the administrator's current sign-in.
+
+For email delivery, set `MAIL_HOST`, `MAIL_PORT` and the sender address `MAIL_FROM` on Main. If the sender is blank, Main uses `MAIL_USERNAME` when it is a valid email address. Separate recipients with commas. If SMTP rejects the message, the file remains available and the run shows `WARNING`. SMTP acceptance does not guarantee inbox delivery.
+
+For SMTP authentication set `MAIL_USERNAME` and `MAIL_PASSWORD`. Both `MAIL_SMTP_AUTH` and `MAIL_SMTP_STARTTLS` default to `true`. Delivery stops if the server does not offer STARTTLS or certificate verification fails. Set `MAIL_HOST` to a name on the certificate and make sure the JVM trusts the issuing CA. Verify external delivery by comparing the attachment in the test inbox with the saved report.
 
 Download files from the last 100 runs in history. For built-in user reports, you can compare two runs of the same schedule with matching parameters and available snapshots. The comparison uses directory GUIDs and shows users added to or removed from the result, along with changed column values.
 
@@ -543,3 +604,62 @@ Service "About" page with product/version information.
 - `Incidents`, `Inventory`, `Automation` sections depend on availability of corresponding backend services; on unavailability, `service unavailable` error is shown.
 - Some actions open n8n in separate tab at `http://localhost:5678`.
 - Most pages are optimized for responsive mode: filters collapse in mobile view.
+
+## FreeIPA / OpenLDAP
+
+When you edit an OpenLDAP user or group description, the server checks the original values. If another administrator has saved changes, copy your draft, reopen the card and compare the latest values before saving again.
+
+For FreeIPA and OpenLDAP, open Management → Change history. The journal shows the time, actor, target, action and outcome of authenticated requests. Open an event to see the operation and HTTP status. If access is denied before the request body is parsed, the resource type stands in for an unavailable target name. Older entries without an outcome display Unknown.
+
+For bulk membership and account status changes, Partial means some requests in the batch succeeded and others did not. Check individual results before retrying. Unsent rows have no journal entry. Readers see only their own events. Application administrators (ADMIN) see the catalog history and manage schedules. The journal excludes passwords, request bodies, attribute snapshots and changes made with other tools.
+
+On the Groups page, choose **Group membership** and download the CSV. It covers all visible groups regardless of list filters. To schedule it as ADMIN, choose the `groups` category, **Group membership** and CSV.
+
+The `Scope` column marks direct links including nested groups as `DIRECT`. Rows marked `EFFECTIVE` include users reached through nested groups. Each user DN appears once per source group in the effective set. POSIX login names (`UID`) are separate from DNs. `NO_VISIBLE_MEMBERS` means an optional attribute had no visible values. LDAP permissions can silently hide entries or individual values.
+
+Detected truncation, unresolved references and exceeded limits prevent file generation. Each run supports up to 1,000 groups, 50,000 direct links, 5,000 distinct user DNs, 1,000,000 traversal steps and 100,000 output rows.
+
+Choose users or groups for a CSV of the available fields. Results over the 1,000-row limit, missing identifiers or duplicate names fail the run without a file. Run now uses the current session. For automatic runs set `REPORTS_LDAP_USERNAME` and `REPORTS_LDAP_PASSWORD` in Main for a dedicated account with only the READER application role. Restrict its read access in the directory. Schedules, output and history are stored separately per provider.
+
+## Schedule REST API
+
+Sign in to Main with the ADMIN application role. Delegated operators need the same role. Readers have no access. Use the same browser session and include the header returned by GET /csrf for POST, PUT and DELETE. Manual runs use the caller's directory permissions. Automatic runs use the configured background credentials.
+
+All paths below are relative to `/api/reports/schedules`.
+
+| Method | Path | Result |
+| --- | --- | --- |
+| GET | base path | List schedules |
+| GET | /csrf | Header name and session token for CSRF protection |
+| POST | base path | Create without id, returns 201 and Location |
+| GET, PUT, DELETE | /`{id}` | Read, replace in full or delete (204) |
+| POST | /`{id}`/runs | Run synchronously, including disabled schedules |
+| GET | /runs | Up to 100 recent runs |
+| GET | /files/`{name}` | Download by the file field of a run |
+
+This console example creates a disabled schedule without recipients. For AD replace `catalog` with `users` for the standard users report. For FreeIPA and OpenLDAP use `catalog` for user or group lists, or `entry: "groups"` and `reportId: "membership"` for membership CSV. AD supports CSV/PDF templates and custom CSV with `reportId` set to `custom` and a `definition`. For weekly reports use `WEEKLY` and a `dayOfWeek` such as `MONDAY`. The time zone defaults to the server zone.
+
+```js
+const base = '/api/reports/schedules'
+const {header, token} = await (await fetch(base + '/csrf')).json()
+const response = await fetch(base, {
+  method: 'POST',
+  headers: {'Content-Type': 'application/json', [header]: token},
+  body: JSON.stringify({
+    name: 'Users', entry: 'users', reportId: 'catalog', format: 'CSV',
+    enabled: false, frequency: 'DAILY', hour: 8, minute: 0, timeZone: 'UTC'
+  })
+})
+if (!response.ok) throw new Error(String(response.status))
+console.log(await response.json())
+```
+
+Check status even on HTTP 200. Run states are COMPLETED, WARNING and FAILED. HTTP errors include 400 for invalid input, 401 for reads without a session, 403 for denied access or invalid CSRF and 404 for missing schedules or files.
+
+## FreeIPA delegation
+
+The ADMIN application role exposes management commands. FreeIPA checks each operation against the signed-in operator’s permissions. In the group card, enter a manager login or select the option to assign a group. A manager can change membership. Assigning a manager requires separate permissions.
+
+Open Password policies in Users. Reading a policy requires access to that policy. Delegate group password changes and Kerberos ticket lifetimes separately. For Kerberos, enter a user login. Leaving it blank selects the global policy. Resetting a user policy restores inheritance.
+
+If access is denied, check the operator’s permissions in FreeIPA. If the policy cannot be reloaded after a write, verify the current value before retrying.

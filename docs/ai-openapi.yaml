@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Sysadmin Anywhere REST API
-  version: 5.4.0
+  version: 5.5.0
   description: >-
     Examples for the implemented Directory, Incident, and Inventory service APIs.
     LDAP modes issue a JWT at POST /api/ldap/authenticate. Authorization depends on

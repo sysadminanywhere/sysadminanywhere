@@ -33,7 +33,7 @@ public class ReportQueryService {
     private final ContactsService contactsService;
     private final MessageSource messageSource;
 
-    public record Result(List<?> objects, String[] attributes, String[] names, String name, String description) {
+    public record Result(List<?> objects, String[] attributes, String[] names, String name, String description, boolean incomplete) {
         public List<Map<String, Object>> rows() {
             return ObjectToListMapConverter.convertToListMap(objects, attributes);
         }
@@ -75,6 +75,9 @@ public class ReportQueryService {
         Integer days = parameters.inactiveDays();
         LocalDate from = parameters.createdFrom();
         LocalDate to = parameters.createdTo();
+        boolean incomplete = objects.stream().anyMatch(row -> row instanceof UserEntry user &&
+                ((days != null && user.getLastLogon() == null)
+                || ((from != null || to != null) && user.getCreated() == null)));
         if (days != null) {
             LocalDateTime cutoff = LocalDateTime.now(ZoneOffset.UTC).minusDays(days);
             objects = objects.stream().map(UserEntry.class::cast)
@@ -91,7 +94,7 @@ public class ReportQueryService {
         String[] names = Arrays.stream(report.getNames())
                 .map(key -> messageSource.getMessage(key, null, locale)).toArray(String[]::new);
         return new Result(objects, attributes, names, messageSource.getMessage(report.getName(), null, locale),
-                messageSource.getMessage(report.getDescription(), null, locale));
+                messageSource.getMessage(report.getDescription(), null, locale), incomplete);
     }
 
     public List<ReportItem> templates(String entry) {
@@ -180,15 +183,15 @@ public class ReportQueryService {
         return csv(names, rows.stream());
     }
 
-    private String csv(List<String> names, Stream<List<String>> rows) {
+    public static String csv(List<String> names, Stream<List<String>> rows) {
         StringBuilder csv = new StringBuilder();
-        csv.append(names.stream().map(this::escapeCsv).collect(Collectors.joining(","))).append('\n');
-        rows.forEachOrdered(row -> csv.append(row.stream().map(this::escapeCsv)
+        csv.append(names.stream().map(ReportQueryService::escapeCsv).collect(Collectors.joining(","))).append('\n');
+        rows.forEachOrdered(row -> csv.append(row.stream().map(ReportQueryService::escapeCsv)
                 .collect(Collectors.joining(","))).append('\n'));
         return csv.toString();
     }
 
-    private String escapeCsv(String text) {
+    private static String escapeCsv(String text) {
         if (text.stripLeading().matches("(?s)^[=+@-].*") || text.startsWith("\t") || text.startsWith("\r") || text.startsWith("\n")) {
             text = "'" + text;
         }

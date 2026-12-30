@@ -49,13 +49,9 @@ public class GroupsService {
 
     @SneakyThrows
     public GroupEntry add(String distinguishedName, String cn, String description, GroupScope groupScope, boolean isSecurity) {
-        String dn;
-
-        if (distinguishedName == null || distinguishedName.isEmpty()) {
-            dn = "cn=" + cn + "," + ldapService.getUsersContainer();
-        } else {
-            dn = "cn=" + cn + "," + distinguishedName;
-        }
+        String parent = distinguishedName == null || distinguishedName.isEmpty()
+                ? ldapService.getUsersContainer() : distinguishedName;
+        String dn = "cn=" + javax.naming.ldap.Rdn.escapeValue(cn) + "," + parent;
 
         Entry entry = new DefaultEntry(
                 dn,
@@ -65,14 +61,9 @@ public class GroupsService {
                 "cn", cn
         );
 
+        if (description != null && !description.isBlank()) entry.add("description", description);
         ldapService.add(entry);
-
-        GroupEntry newGroup = getByCN(cn);
-
-        if (description != null && !description.isEmpty())
-            ldapService.updateProperty(newGroup.getDistinguishedName(), "description", description);
-
-        return newGroup;
+        return resolveService.getADValue(ldapService.requireEntry(entry.getDn()));
     }
 
     public GroupEntry update(GroupEntry group) {

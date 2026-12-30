@@ -2,6 +2,7 @@ package com.sysadminanywhere.directory.service;
 
 import com.sysadminanywhere.common.directory.model.UserAccountControls;
 import com.sysadminanywhere.common.directory.model.UserEntry;
+import com.sysadminanywhere.common.directory.dto.AddUserDto;
 import com.sysadminanywhere.common.directory.dto.BulkOperationResult;
 import com.sysadminanywhere.common.directory.dto.OrganizationEmployee;
 import lombok.Getter;
@@ -9,12 +10,18 @@ import lombok.SneakyThrows;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.directory.api.ldap.model.entry.DefaultEntry;
 import org.apache.directory.api.ldap.model.entry.Entry;
+import org.apache.directory.api.ldap.model.exception.LdapException;
+import org.apache.directory.api.ldap.model.exception.LdapInvalidDnException;
+import org.apache.directory.api.ldap.model.message.ModifyRequestImpl;
 import org.apache.directory.api.ldap.model.name.Dn;
 import org.springdoc.core.annotations.ParameterObject;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.web.server.ResponseStatusException;
 
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.ArrayList;
 import java.util.Optional;
@@ -92,52 +99,42 @@ public class UsersService {
         }
     }
 
-    /**
-     * Создание нового пользователя
-     */
+    private static void addOptional(Entry entry, String attribute, String value) throws LdapException {
+        if (value != null && !value.isBlank()) entry.add(attribute, value);
+    }
+
     @SneakyThrows
-    public UserEntry add(String distinguishedName,
-                         String cn,
-                         String displayName,
-                         String firstName,
-                         String lastName,
-                         String initials,
-                         String password,
-                         boolean isCannotChangePassword,
-                         boolean isPasswordNeverExpires,
-                         boolean isAccountDisabled,
-                         boolean isMustChangePassword) {
-
+    public UserEntry add(AddUserDto user) {
+        String cn = user.getCn();
+        String account = user.getSamAccountName();
+        if (account == null || account.isBlank()) account = cn;
+        String parent = user.getDistinguishedName();
+        if (parent == null || parent.isEmpty()) parent = ldapService.getUsersContainer();
+        String dn = "cn=" + javax.naming.ldap.Rdn.escapeValue(cn) + "," + parent;
         try {
-            String dn;
-
-            if (distinguishedName == null || distinguishedName.isEmpty()) {
-                dn = "cn=" + cn + "," + ldapService.getUsersContainer();
-            } else {
-                dn = "cn=" + cn + "," + distinguishedName;
-            }
-
             Entry entry = new DefaultEntry(
                     dn,
-                    "displayName", displayName,
-                    "givenName", firstName,
-                    "sn", lastName,
-                    "sAMAccountName", cn,
-                    "userPrincipalName", cn + "@" + ldapService.getDomainName(),
+                    "displayName", user.getDisplayName(),
+                    "givenName", user.getFirstName(),
+                    "sn", user.getLastName(),
+                    "sAMAccountName", account,
+                    "userPrincipalName", account + "@" + ldapService.getDomainName(),
                     "objectClass:user",
                     "objectClass:person",
-                    "cn", cn,
-                    "userPassword", password
+                    "cn", cn
             );
+            entry.add("unicodePwd", encodeAdPassword(user.getPassword()));
+            addOptional(entry, "initials", user.getInitials());
+            addOptional(entry, "company", user.getCompany());
+            addOptional(entry, "department", user.getDepartment());
+            addOptional(entry, "title", user.getTitle());
+            addOptional(entry, "description", user.getDescription());
 
             ldapService.add(entry);
-
-            UserEntry newUser = getByCN(cn);
-
-            changeUserAccountControl(newUser, isCannotChangePassword, isPasswordNeverExpires, isAccountDisabled, isMustChangePassword);
-
-            if (initials != null && !initials.isEmpty())
-                ldapService.updateProperty(newUser.getDistinguishedName(), "initials", initials);
+            UserEntry newUser = resolveService.getADValue(ldapService.requireEntry(entry.getDn()));
+            newUser.setUserAccountControl(newUser.getUserAccountControl() & ~UserAccountControls.PASSWD_NOTREQD.getValue());
+            changeUserAccountControl(newUser, user.isCannotChangePassword(), user.isPasswordNeverExpires(),
+                    user.isAccountDisabled(), user.isMustChangePassword());
 
             log.info("User created: {}", cn);
             return newUser;
@@ -187,7 +184,7 @@ public class UsersService {
 
         for (String distinguishedName : distinguishedNames) {
             try {
-                List<Entry> entries = ldapService.search(new Dn(distinguishedName), "(objectClass=user)",
+                List<Entry> entries = ldapService.search(new Dn(distinguishedName), "(&(objectClass=user)(objectCategory=person))",
                         org.apache.directory.api.ldap.model.message.SearchScope.OBJECT);
                 if (entries == null || entries.isEmpty() || entries.get(0).get("useraccountcontrol") == null) {
                     failures.add(distinguishedName);
@@ -198,8 +195,11 @@ public class UsersService {
                 int next = disabled
                         ? current | UserAccountControls.ACCOUNTDISABLE.getValue()
                         : current & ~UserAccountControls.ACCOUNTDISABLE.getValue();
-                ldapService.updateProperty(distinguishedName, "userAccountControl", String.valueOf(next));
-                updated++;
+                if (ldapService.updateAccountControl(entries.getFirst(), current, next)) {
+                    updated++;
+                } else {
+                    failures.add(distinguishedName);
+                }
             } catch (Exception exception) {
                 log.warn("Bulk account status update failed for {}: {}", distinguishedName, exception.getMessage());
                 failures.add(distinguishedName);
@@ -277,18 +277,31 @@ public class UsersService {
         return ldapService.getUsersContainer();
     }
 
+    public void unlock(String distinguishedName) throws LdapException {
+        ldapService.unlockUser(distinguishedName);
+    }
+
     /**
      * Сброс пароля пользователя
      */
     public void resetPassword(String distinguishedName, String password) {
         try {
-            ldapService.updateProperty(distinguishedName, "userPassword", password);
+            var request = new ModifyRequestImpl();
+            request.setName(new Dn(distinguishedName));
+            request.replace("unicodePwd", encodeAdPassword(password));
+            ldapService.updateAdPassword(request);
             ldapService.updateProperty(distinguishedName, "pwdLastSet", "0");
             log.info("Password reset for user: {}", distinguishedName);
+        } catch (LdapInvalidDnException exception) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid user DN", exception);
         } catch (Exception e) {
             log.error("Error resetting password for {}: {}", distinguishedName, e.getMessage());
             throw e;
         }
+    }
+
+    static byte[] encodeAdPassword(String password) {
+        return ("\"" + password + "\"").getBytes(StandardCharsets.UTF_16LE);
     }
 
 }

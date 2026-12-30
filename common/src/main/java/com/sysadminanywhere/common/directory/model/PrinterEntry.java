@@ -24,6 +24,9 @@ public class PrinterEntry {
     @AD(name = "description")
     private String description;
 
+    @AD(name = "location")
+    private String location;
+
     @NotNull
     @AD(name = "distinguishedname", IsReadOnly = true)
     private String distinguishedName;

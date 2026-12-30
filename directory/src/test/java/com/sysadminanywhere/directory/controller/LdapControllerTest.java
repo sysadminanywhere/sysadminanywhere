@@ -31,6 +31,19 @@ class LdapControllerTest {
     private LdapController ldapController;
 
     @Test
+    void getGroupPoliciesReturnsAdPolicyMetadata() throws Exception {
+        var policy = new org.apache.directory.api.ldap.model.entry.DefaultEntry(
+                "CN={E199500F-7ACC-4EFD-B3E7-CD5E4BEF28D2},CN=Policies,CN=System,DC=example,DC=com");
+        var dto = new EntryDto();
+        dto.setDn(policy.getDn().getName());
+        when(ldapService.searchWithAttributes("(objectClass=groupPolicyContainer)", "displayName", "name",
+                "flags", "versionNumber", "gPCFileSysPath", "whenChanged")).thenReturn(List.of(policy));
+        when(ldapService.convertEntryList(List.of(policy))).thenReturn(List.of(dto));
+
+        assertEquals(List.of(dto), ldapController.getGroupPolicies());
+    }
+
+    @Test
     void getAudit_shouldReturnPageOfAudits() {
         PageResponse<AuditDto> pageResponse = new PageResponse<>(List.of(new AuditDto()), 0, 10, 1, 1);
         when(ldapService.getAudit(any(PageRequest.class), anyMap())).thenReturn(pageResponse);

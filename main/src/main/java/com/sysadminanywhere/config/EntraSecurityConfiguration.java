@@ -1,6 +1,6 @@
 package com.sysadminanywhere.config;
 
-import com.sysadminanywhere.views.management.EntraView;
+import com.sysadminanywhere.views.management.users.UsersView;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
@@ -45,7 +45,9 @@ public class EntraSecurityConfiguration {
     ClientRegistrationRepository entraClientRegistrationRepository(
             @Value("${app.directory.entra.client-id}") String clientId,
             @Value("${app.directory.entra.client-secret}") String secret,
-            @Value("${app.directory.entra.redirect-uri}") String redirectUri) {
+            @Value("${app.directory.entra.redirect-uri}") String redirectUri,
+            @Value("${app.directory.entra.edit-users:false}") boolean editUsers,
+            @Value("${app.directory.entra.edit-groups:false}") boolean editGroups) {
         if (secret.isBlank()) throw new IllegalArgumentException("ENTRA_CLIENT_SECRET is required");
         String endpoint = "https://login.microsoftonline.com/" + tenant;
         return new InMemoryClientRegistrationRepository(ClientRegistration.withRegistrationId(REGISTRATION)
@@ -60,8 +62,9 @@ public class EntraSecurityConfiguration {
                 .authorizationUri(endpoint + "/oauth2/v2.0/authorize")
                 .tokenUri(endpoint + "/oauth2/v2.0/token")
                 .jwkSetUri(endpoint + "/discovery/v2.0/keys")
-                .scope("openid", "profile", "offline_access", "https://graph.microsoft.com/User.ReadBasic.All",
-                        "https://graph.microsoft.com/GroupMember.Read.All")
+                .scope("openid", "profile", "offline_access",
+                        "https://graph.microsoft.com/" + (editUsers ? "User.ReadWrite.All" : "User.ReadBasic.All"),
+                        "https://graph.microsoft.com/" + (editGroups ? "Group.ReadWrite.All" : "GroupMember.Read.All"))
                 .build());
     }
 
@@ -82,7 +85,7 @@ public class EntraSecurityConfiguration {
         OidcUserService oidc = new OidcUserService();
         http.authorizeHttpRequests(auth -> auth.requestMatchers(LOGIN_PAGE, AUTHORIZATION_PATH).permitAll());
         http.oauth2Login(login -> login.loginPage(LOGIN_PAGE)
-                .defaultSuccessUrl("/" + EntraView.ROUTE, true)
+                .defaultSuccessUrl("/" + UsersView.ROUTE, true)
                 .failureUrl(LOGIN_PAGE + "?error")
                 .userInfoEndpoint(userInfo -> userInfo.oidcUserService(request -> authorize(oidc.loadUser(request)))));
     }
