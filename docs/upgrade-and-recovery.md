@@ -10,11 +10,11 @@ The production Compose file uses one `SYSADMINANYWHERE_VERSION` for all four app
 
 Keep the complete scheduler and journal volumes together. AD uses unprefixed schedule and run files. FreeIPA and OpenLDAP use `freeipa-` and `openldap-` prefixes and separate output subdirectories. Preserve the absolute output path inside the application when restoring. A 5.4.0 run can still appear in history even if its stored path no longer resolves to a downloadable file.
 
-## Deploy 5.5.0
+## Deploy 5.5.1
 
-Use the [updated production Compose file](../docker/prod/docker-compose.yml). It passes the directory settings to the application and configures the Directory service to listen on port 8080 inside the Docker network. Merge any local Compose changes and keep your existing environment values. Set `SYSADMINANYWHERE_VERSION=5.5.0`, then run `docker compose pull` and `docker compose up -d`.
+Use the [production Compose file](../docker/prod/docker-compose.yml). It passes directory settings to the application and configures Directory to listen on port 8080 inside the Docker network. Merge any local Compose changes and keep your existing environment values, including the shared JWT secret. Once the images are available, set `SYSADMINANYWHERE_VERSION=5.5.1`, then run `docker compose pull` and `docker compose up -d`.
 
-The application services adopt an existing 5.0.5 PostgreSQL schema as Flyway version 1, then apply newer migrations. On an empty database Flyway creates the schema from version 1. Hibernate validates the result at startup. For an older installation, use a staging copy to reach 5.0.5 and verify startup before deploying 5.5.0.
+The application services adopt an existing 5.0.5 PostgreSQL schema as Flyway version 1, then apply newer migrations. On an empty database Flyway creates the schema from version 1. Hibernate validates the result at startup. For an older installation, use a staging copy to reach 5.0.5 and verify startup before deploying 5.5.1.
 
 Version 5.4.0 adds a Flyway migration in the main database for personal report presets. Existing schedules are read from the same scheduler volume. For future automatic AD runs, issue a new token with the `directory:read` scope, set `REPORTS_DIRECTORY_API_TOKEN`, and verify a run from the history.
 

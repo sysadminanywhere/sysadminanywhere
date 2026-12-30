@@ -1,16 +1,11 @@
 package com.sysadminanywhere.directory.service;
 
 import com.sysadminanywhere.common.directory.DirectoryProvider;
-import io.jsonwebtoken.Claims;
-import io.jsonwebtoken.Jwts;
-import io.jsonwebtoken.SignatureAlgorithm;
-import io.jsonwebtoken.security.Keys;
+import com.sysadminanywhere.common.security.ServiceJwt;
+import com.nimbusds.jwt.JWTClaimsSet;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
-import javax.crypto.SecretKey;
-import java.nio.charset.StandardCharsets;
-import java.security.Key;
 import java.util.Date;
 import java.util.List;
 
@@ -39,56 +34,45 @@ public class JwtService {
 
     private String generateToken(String username, List<String> roles, String service, List<String> groups,
                                  DirectoryProvider provider, String entryId) {
-        Key key = Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8));
-
-        return Jwts.builder()
-                .setSubject(username)
+        return ServiceJwt.sign(secret, new JWTClaimsSet.Builder()
+                .subject(username)
                 .claim("roles", roles)
                 .claim("groups", groups)
                 .claim("service", service)
                 .claim("directoryProvider", provider.name())
                 .claim("directoryEntryId", entryId)
-                .setIssuedAt(new Date())
-                .setExpiration(new Date(System.currentTimeMillis() + 1000 * 60 * 60))
-                .signWith(key, SignatureAlgorithm.HS256)
-                .compact();
+                .issueTime(new Date())
+                .expirationTime(new Date(System.currentTimeMillis() + 1000 * 60 * 60))
+                .build());
     }
 
     public String generateApiToken(String username, String tokenId, List<String> scopes, String service, Date expiresAt) {
-        Key key = Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8));
-        return Jwts.builder()
-                .setId(tokenId)
-                .setSubject(username)
+        return ServiceJwt.sign(secret, new JWTClaimsSet.Builder()
+                .jwtID(tokenId)
+                .subject(username)
                 .claim("tokenType", "api")
                 .claim("roles", List.of())
                 .claim("scopes", scopes)
                 .claim("service", service)
-                .setIssuedAt(new Date())
-                .setExpiration(expiresAt)
-                .signWith(key, SignatureAlgorithm.HS256)
-                .compact();
+                .issueTime(new Date())
+                .expirationTime(expiresAt)
+                .build());
     }
 
     public JwtPrincipal parseAndValidate(String token) {
-        SecretKey key = Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8));
-
-        Claims claims = Jwts.parser()
-                .verifyWith(key)
-                .build()
-                .parseSignedClaims(token)
-                .getPayload();
+        var claims = ServiceJwt.verify(secret, token);
 
         String username = claims.getSubject();
-        List<String> roles = claims.get("roles", List.class);
-        String service = claims.get("service", String.class);
-        String tokenType = claims.get("tokenType", String.class);
-        List<String> scopes = claims.get("scopes", List.class);
-        String provider = claims.get("directoryProvider", String.class);
+        List<String> roles = ServiceJwt.strings(claims, "roles");
+        String service = ServiceJwt.string(claims, "service");
+        String tokenType = ServiceJwt.string(claims, "tokenType");
+        List<String> scopes = ServiceJwt.strings(claims, "scopes");
+        String provider = ServiceJwt.string(claims, "directoryProvider");
 
         return new JwtPrincipal(username, roles == null ? List.of() : roles, service,
-                "api".equals(tokenType), claims.getId(), scopes == null ? List.of() : scopes,
+                "api".equals(tokenType), claims.getJWTID(), scopes == null ? List.of() : scopes,
                 provider == null ? DirectoryProvider.AD : DirectoryProvider.valueOf(provider),
-                claims.get("directoryEntryId", String.class));
+                ServiceJwt.string(claims, "directoryEntryId"));
     }
 
     public record JwtPrincipal(String username, List<String> roles, String service,

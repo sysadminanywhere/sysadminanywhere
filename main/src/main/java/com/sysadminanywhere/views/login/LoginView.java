@@ -15,9 +15,7 @@ import com.vaadin.flow.router.HasDynamicTitle;
 import com.vaadin.flow.router.Route;
 import com.vaadin.flow.server.VaadinSession;
 import com.vaadin.flow.server.auth.AnonymousAllowed;
-import io.jsonwebtoken.Claims;
-import io.jsonwebtoken.Jwts;
-import io.jsonwebtoken.security.Keys;
+import com.sysadminanywhere.common.security.ServiceJwt;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.MessageSource;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -27,9 +25,6 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.client.HttpServerErrorException;
 import org.springframework.web.client.ResourceAccessException;
 
-import javax.crypto.SecretKey;
-import java.nio.charset.StandardCharsets;
-import java.security.Key;
 import java.util.Collection;
 import java.util.List;
 import java.util.stream.Collectors;
@@ -139,15 +134,9 @@ public class LoginView extends LoginOverlay implements BeforeEnterObserver, HasD
     }
 
     private Collection<? extends GrantedAuthority> extractAuthorities(String token) {
-        Key key = Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8));
+        var claims = ServiceJwt.verify(secret, token);
 
-        Claims claims = Jwts.parser()
-                .verifyWith((SecretKey) key)
-                .build()
-                .parseSignedClaims(token)
-                .getPayload();
-
-        List<String> roles = claims.get("roles", List.class);
+        List<String> roles = ServiceJwt.strings(claims, "roles");
 
         if (roles == null) {
             return List.of();
@@ -159,17 +148,11 @@ public class LoginView extends LoginOverlay implements BeforeEnterObserver, HasD
     }
 
     private List<String> extractGroups(String token) {
-        Key key = Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8));
+        var claims = ServiceJwt.verify(secret, token);
 
-        Claims claims = Jwts.parser()
-                .verifyWith((SecretKey) key)
-                .build()
-                .parseSignedClaims(token)
-                .getPayload();
+        List<String> groups = ServiceJwt.strings(claims, "groups");
 
-        List<String> groups = claims.get("groups", List.class);
-
-        List<String> roles = claims.get("roles", List.class);
+        List<String> roles = ServiceJwt.strings(claims, "roles");
         return java.util.stream.Stream.concat(
                 groups == null ? java.util.stream.Stream.<String>empty() : groups.stream(),
                 roles == null ? java.util.stream.Stream.<String>empty() : roles.stream())
