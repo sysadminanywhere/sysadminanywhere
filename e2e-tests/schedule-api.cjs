@@ -32,6 +32,15 @@ async function verify(page) {
     await page.getByRole('button', { name: 'Log in', exact: true }).click();
     await page.waitForURL(url => url.origin === origin && url.pathname !== '/login', { timeout: 45000 });
 
+    if (provider !== 'ad') {
+        await page.goto(origin + '/management/groups');
+        await page.getByRole('button', { name: 'Group membership', exact: true }).click();
+        const download = page.locator('a[download][href$="group-membership.csv"]').last();
+        await download.waitFor();
+        const csv = await (await page.request.get(await download.evaluate(link => link.href))).text();
+        assert(csv.includes('Group DN') && csv.includes('DIRECT') && csv.includes('EFFECTIVE'));
+    }
+
     if (role === 'reader') {
         for (const path of ['', '/csrf', '/runs', '/files/test.csv']) {
             await request('GET', path, 403);
@@ -47,10 +56,12 @@ async function verify(page) {
     const headers = { [header]: token };
     const schedules = async () => (await request('GET', '', 200)).json();
     const initial = await schedules();
-    for (const entry of ['users', 'groups']) {
+    const reports = provider === 'ad' ? ['users', 'groups'] : ['users', 'groups', 'membership'];
+    for (const kind of reports) {
+        const entry = kind === 'membership' ? 'groups' : kind;
         const data = {
-            name: 'Lab-' + role + '-' + entry, entry,
-            reportId: provider === 'ad' ? entry : 'catalog',
+            name: 'Lab-' + role + '-' + kind, entry,
+            reportId: provider === 'ad' ? entry : kind === 'membership' ? kind : 'catalog',
             format: 'CSV', frequency: 'DAILY', hour: 4, minute: 12, timeZone: 'UTC',
             enabled: false, recipients: ''
         };
@@ -68,6 +79,9 @@ async function verify(page) {
             const history = await (await request('GET', '/runs', 200)).json();
             assert(history.some(item => item.file === run.file && item.configId === created.id));
             const csv = await (await request('GET', '/files/' + encodeURIComponent(run.file), 200)).text();
+            if (kind === 'membership') {
+                assert(csv.includes('Group DN') && csv.includes('DIRECT') && csv.includes('EFFECTIVE'));
+            }
             assert(csv.trim().split('\n').length > 1, 'Expected a non-empty lab catalog');
         } finally {
             await request('DELETE', path, 204, headers);

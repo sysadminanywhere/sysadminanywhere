@@ -15,6 +15,7 @@ import com.sysadminanywhere.common.directory.dto.OpenLdapUserDto;
 import com.sysadminanywhere.security.AuthenticatedUser;
 import com.sysadminanywhere.security.UiAuthorization;
 import com.sysadminanywhere.service.DirectoryBrowseService.LdapCatalog;
+import com.sysadminanywhere.service.DirectoryWriteRecovery;
 import com.sysadminanywhere.service.LocaleService;
 import com.vaadin.flow.component.button.Button;
 import com.vaadin.flow.component.checkbox.Checkbox;
@@ -160,7 +161,52 @@ final class LdapDirectoryActions extends VerticalLayout {
         if (entry != null) action.accept(entry.name());
     }
 
+    private void moveOpenLdapEntry(String name) {
+        String source;
+        try {
+            source = directory.openLdapCard(name, groupTab).getOrDefault("dn", List.of("")).getFirst();
+        } catch (RestClientException failure) {
+            Notification.show(text("openldap.read_error"));
+            return;
+        }
+        if (source.isBlank()) {
+            Notification.show(text("openldap.read_error"));
+            return;
+        }
+        Dialog dialog = new Dialog();
+        dialog.setHeaderTitle(text("openldap.move_entry"));
+        dialog.setWidth("38rem");
+        TextField parent = requiredText("openldap.move_target", 4096);
+        parent.setWidthFull();
+        Span error = new Span();
+        error.getElement().setAttribute("role", "alert");
+        dialog.add(new VerticalLayout(new Span(source), parent, new Span(text("openldap.move_hint")), error));
+        Button save = new Button(text("openldap.move_entry"), event -> {
+            parent.setInvalid(parent.getValue().isBlank());
+            if (parent.isInvalid()) return;
+            var move = new OpenLdapOuDto.Move(source, parent.getValue().strip());
+            update(() -> {
+                if (groupTab) directory.moveOpenLdapGroup(name, move);
+                else directory.moveOpenLdapUser(name, move);
+            }, () -> {
+                dialog.close();
+                refresh.run();
+            }, "openldap.move_conflict", error::setText);
+        });
+        dialog.getFooter().add(new Button(text("common.cancel"), event -> dialog.close()), save);
+        dialog.open();
+        parent.focus();
+    }
+
     private void configureOpenLdapActions(HorizontalLayout actions) {
+        Button move = new Button(text("openldap.move_entry"), event -> withSelectedName(this::moveOpenLdapEntry));
+        move.setVisible(false);
+        addAttachListener(event -> {
+            if (groupTab) configureOpenLdapOuButton(move);
+            move.setVisible(openLdapCapabilities != null && (groupTab
+                    ? openLdapCapabilities.moveGroups() : openLdapCapabilities.moveUsers()));
+        });
+        actions.add(move);
         if (groupTab) {
             actions.add(new Button(text("openldap.rename_group"), event ->
                     withSelectedName(this::renameOpenLdapGroup)),
@@ -498,6 +544,7 @@ final class LdapDirectoryActions extends VerticalLayout {
             }
         }
         var manager = new TextField(text("freeipa.member_manager_name"));
+        manager.setValueChangeMode(com.vaadin.flow.data.value.ValueChangeMode.EAGER);
         var managerGroup = new Checkbox(text("freeipa.member_manager_is_group"));
         var add = new Button(text("freeipa.add_member_manager"), event ->
                 update(() -> directory.changeFreeIpaMemberManager(name, manager.getValue(),
@@ -566,10 +613,10 @@ final class LdapDirectoryActions extends VerticalLayout {
                     || uid.isInvalid() || gid.isInvalid() || home.isInvalid()) return;
             var user = new OpenLdapUserDto(name, commonName.getValue(), posix ? null : surname.getValue(),
                     posix ? uid.getValue() : null, posix ? gid.getValue() : null, posix ? home.getValue() : null);
-            update(() -> directory.createOpenLdapUser(user), () -> {
+            updateWithReadback(() -> directory.createOpenLdapUser(user), () -> {
                 dialog.close();
                 resetSearch.run();
-            });
+            }, () -> userReadback(name));
         });
         dialog.getFooter().add(new Button(text("freeipa.cancel"), event -> dialog.close()), save);
         dialog.open();
@@ -834,10 +881,16 @@ final class LdapDirectoryActions extends VerticalLayout {
                         }
                         values.put(entry.getKey(), field.getValue());
                     }
-                    update(() -> save.accept(values), () -> {
+                    Runnable done = () -> {
                         dialog.close();
                         afterSave.run();
-                    });
+                    };
+                    if ("freeipa.create".equals(action)) {
+                        String login = values.get("name");
+                        updateWithReadback(() -> save.accept(values), done, () -> userReadback(login));
+                    } else {
+                        update(() -> save.accept(values), done);
+                    }
                 }));
         dialog.open();
     }
@@ -866,13 +919,13 @@ final class LdapDirectoryActions extends VerticalLayout {
                 member.setInvalid(true);
                 return;
             }
-            update(() -> {
+            updateWithReadback(() -> {
                 if (freeIpa) directory.addMember(group.name(), member.getValue(), nestedGroup.getValue());
                 else directory.changeOpenLdapGroupMember(group.name(), true, Map.of("member", member.getValue()));
             }, () -> {
                 dialog.close();
                 reloadMembers.accept(group);
-            });
+            }, () -> "directory.membership_unconfirmed");
         });
         dialog.getFooter().add(cancel, add);
         dialog.open();
@@ -884,10 +937,10 @@ final class LdapDirectoryActions extends VerticalLayout {
         String memberDn = member == null ? null : member.name();
         if (group == null || memberDn == null) return;
         confirm("freeipa.remove_member", text("freeipa.confirm_remove", memberDn, group.name()),
-                () -> update(() -> {
+                () -> updateWithReadback(() -> {
                       if (freeIpa) directory.removeMember(group.name(), memberDn);
                       else directory.changeOpenLdapGroupMember(group.name(), false, Map.of("member", memberDn));
-                  }, () -> reloadMembers.accept(group)));
+                  }, () -> reloadMembers.accept(group), () -> "directory.membership_unconfirmed"));
     }
 
     private void confirm(String action, String message, Runnable operation) {
@@ -905,10 +958,36 @@ final class LdapDirectoryActions extends VerticalLayout {
         update(operation, refresh, provider + ".write_rejected", Notification::show);
     }
 
+    private String userReadback(String login) {
+        return DirectoryWriteRecovery.userMessage(() -> {
+            var details = catalog.details(false, login);
+            return details != null && !details.isEmpty();
+        });
+    }
+
+    private void updateWithReadback(Runnable operation, Runnable refresh, Supplier<String> readback) {
+        update(operation, refresh, provider + ".write_rejected", Notification::show, readback);
+    }
+
     private void update(Runnable operation, Runnable refresh, String conflictMessage, Consumer<String> showError) {
+        update(operation, refresh, conflictMessage, showError, null);
+    }
+
+    private void update(Runnable operation, Runnable refresh, String conflictMessage, Consumer<String> showError,
+                        Supplier<String> readback) {
         try {
             operation.run();
-        } catch (HttpClientErrorException exception) {
+        } catch (RestClientException failure) {
+            if (readback != null && DirectoryWriteRecovery.uncertain(failure)) {
+                String key = readback.get();
+                refresh.run();
+                Notification.show(text(key), 10000, Notification.Position.MIDDLE);
+                return;
+            }
+            if (!(failure instanceof HttpClientErrorException exception)) {
+                showError.accept(text(DirectoryBrowseService.writeErrorKey(failure, provider + ".write_error")));
+                return;
+            }
             String key = switch (exception.getStatusCode().value()) {
                 case 400 -> provider + ".write_invalid";
                 case 403 -> provider + ".write_denied";
@@ -918,9 +997,6 @@ final class LdapDirectoryActions extends VerticalLayout {
                 default -> provider + ".write_error";
             };
             showError.accept(text(key));
-            return;
-        } catch (RestClientException exception) {
-            showError.accept(text(DirectoryBrowseService.writeErrorKey(exception, provider + ".write_error")));
             return;
         }
         refresh.run();

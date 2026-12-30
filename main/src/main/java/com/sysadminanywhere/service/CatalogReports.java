@@ -1,5 +1,6 @@
 package com.sysadminanywhere.service;
 
+import com.sysadminanywhere.common.directory.dto.CatalogMembershipReport;
 import com.sysadminanywhere.common.directory.dto.DirectorySearchResult;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -32,6 +33,20 @@ public class CatalogReports {
         DirectorySearchResult result = directory.catalog(ldap.provider(), entry, token);
         return render(new DirectoryBrowseService.CatalogPage(result.entries(), null,
                 result.limitReached(), result.omittedIdentifiers()), groups);
+    }
+
+    String membershipCsv(boolean automatic, String sessionToken) {
+        var ldap = (DirectoryBrowseService.LdapCatalog) browse.catalog();
+        return membershipCsv(!automatic && sessionToken == null
+                ? ldap.client().membershipReport(ldap.provider())
+                : directory.membershipReport(ldap.provider(), automatic ? readerToken() : sessionToken));
+    }
+
+    public static String membershipCsv(CatalogMembershipReport report) {
+        if (report == null || report.partial() || report.rows() == null)
+            throw new IllegalStateException("Incomplete LDAP membership report");
+        return ReportQueryService.csv(List.of("Group", "Group DN", "Scope", "Type", "Member"),
+                report.rows().stream().map(row -> List.of(row.group(), row.groupDn(), row.scope(), row.type(), row.member())));
     }
 
     private String readerToken() {

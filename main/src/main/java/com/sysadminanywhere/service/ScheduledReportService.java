@@ -305,7 +305,9 @@ public class ScheduledReportService {
         String token = automatic ? directoryApiToken : sessionToken;
         if (isCatalog()) {
             validateCatalog(config);
-            Files.writeString(file, catalogReports.csv(config.getEntry(), automatic, sessionToken));
+            Files.writeString(file, "membership".equals(config.getReportId())
+                    ? catalogReports.membershipCsv(automatic, sessionToken)
+                    : catalogReports.csv(config.getEntry(), automatic, sessionToken));
             return null;
         }
         var definition = config.getDefinition();
@@ -390,7 +392,9 @@ public class ScheduledReportService {
     }
 
     private void validateCatalog(ScheduledReportConfig config) {
-        if (!Set.of("users", "groups").contains(config.getEntry()) || !"catalog".equals(config.getReportId())
+        boolean list = Set.of("users", "groups").contains(config.getEntry()) && "catalog".equals(config.getReportId());
+        boolean membership = "groups".equals(config.getEntry()) && "membership".equals(config.getReportId());
+        if ((!list && !membership)
                 || !"CSV".equals(config.getFormat()) || config.getDefinition() != null || config.getParameters() != null)
             throw new IllegalArgumentException("Expected a catalog CSV report");
     }

@@ -23,11 +23,8 @@ public class AuthenticatedUser {
     }
 
     public void save(String username) {
-        Optional<User> user = userRepository.findByUsername(username);
-        if (!user.isPresent()) {
-            User newUser = new User();
-            newUser.setUsername(username);
-            userRepository.save(newUser);
+        if (userRepository.findByUsername(username).isEmpty()) {
+            userRepository.createIfAbsent(username);
         }
     }
 

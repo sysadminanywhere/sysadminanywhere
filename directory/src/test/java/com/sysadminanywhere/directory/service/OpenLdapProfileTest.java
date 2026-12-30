@@ -26,6 +26,19 @@ import static org.mockito.ArgumentMatchers.any;
 
 class OpenLdapProfileTest {
     @Test
+    void staleProfileCannotOverwriteAnotherEditorsSurnameOrHome() throws Exception {
+        var entry = new DefaultEntry("uid=test,dc=example", "cn: Test", "sn: Updated", "homeDirectory: /srv/test");
+        LdapCatalogService.checkExpectedUser(entry, false, new OpenLdapUserDto.Attributes("Test", "Updated", null));
+        for (boolean posix : List.of(false, true)) {
+            var stale = posix ? new OpenLdapUserDto.Attributes("Test", null, "/home/test")
+                    : new OpenLdapUserDto.Attributes("Test", "Original", null);
+            var error = assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                    () -> LdapCatalogService.checkExpectedUser(entry, posix, stale));
+            assertEquals(409, error.getStatusCode().value());
+        }
+    }
+
+    @Test
     void cardsReadOnlyVisibleProfileAttributesAndCheckEntryType() throws Exception {
         var profile = new OpenLdapProfile(DirectoryProvider.OPENLDAP, PEOPLE, GROUPS, "uid",
                 "inetOrgPerson", "", "", "", "", true, true);
@@ -113,6 +126,29 @@ class OpenLdapProfileTest {
     private static final String READERS = "cn=readers," + GROUPS;
 
     @Test
+    void moveDestinationsStayInTheCorrectTreeAndAcceptOnlyOuPaths() throws Exception {
+        var profile = new OpenLdapProfile(DirectoryProvider.OPENLDAP, PEOPLE, GROUPS, "uid",
+                "inetOrgPerson", "dc=example,dc=test", "", "", READERS, true, true);
+        String parent = "ou=West,ou=Sites," + PEOPLE;
+        assertEquals(new Dn(parent), profile.destination(parent, false));
+        assertEquals(new Dn(GROUPS), profile.destination(GROUPS, true));
+        for (String invalid : List.of("", GROUPS, "cn=other," + PEOPLE, "ou=Outside,dc=test", "ou=a+cn=b," + PEOPLE)) {
+            assertThrows(org.springframework.web.server.ResponseStatusException.class, () -> profile.destination(invalid, false));
+        }
+        String user = "uid=alice," + parent;
+        assertEquals(user, profile.validateGroupMember("uniqueMember", user, true));
+        assertThrows(org.springframework.web.server.ResponseStatusException.class, () -> profile.requireUnprotectedGroup(new Dn(READERS)));
+    }
+
+    @Test
+    void unrelatedOuBranchDoesNotEnableEntryMoves() throws Exception {
+        var profile = new OpenLdapProfile(DirectoryProvider.OPENLDAP, PEOPLE, GROUPS, "uid",
+                "inetOrgPerson", "ou=other,dc=example,dc=test", "", "", "", true, true);
+        org.junit.jupiter.api.Assertions.assertFalse(profile.nested(false));
+        org.junit.jupiter.api.Assertions.assertFalse(profile.nested(true));
+    }
+
+    @Test
     void reportsOptionalOperationsFromConfigurationAndOperatorRole() throws Exception {
         String base = "dc=example,dc=test";
         var configured = new OpenLdapProfile(DirectoryProvider.OPENLDAP, PEOPLE, GROUPS, "uid",
@@ -121,13 +157,13 @@ class OpenLdapProfileTest {
         when(ldap.executeAsCatalogUser(any())).thenAnswer(call ->
                 call.<LdapService.LdapConnectionOperation<?>>getArgument(0).execute(mock(LdapConnection.class)));
         var catalog = new LdapCatalogService(mock(FreeIpaProfile.class), configured, ldap);
-        assertEquals(new OpenLdapCapabilities(base, false, false), catalog.openLdapCapabilities(false));
-        assertEquals(new OpenLdapCapabilities(base, true, true), catalog.openLdapCapabilities(true));
+        assertEquals(new OpenLdapCapabilities(base, false, false, false, false), catalog.openLdapCapabilities(false));
+        assertEquals(new OpenLdapCapabilities(base, true, true, true, true), catalog.openLdapCapabilities(true));
 
         var defaults = new OpenLdapProfile(DirectoryProvider.OPENLDAP, PEOPLE, GROUPS, "uid",
                 "inetOrgPerson", "", "", "", "", true, true);
         var defaultCatalog = new LdapCatalogService(mock(FreeIpaProfile.class), defaults, ldap);
-        assertEquals(new OpenLdapCapabilities(null, false, false), defaultCatalog.openLdapCapabilities(true));
+        assertEquals(new OpenLdapCapabilities(null, false, false, false, false), defaultCatalog.openLdapCapabilities(true));
     }
 
     @Test

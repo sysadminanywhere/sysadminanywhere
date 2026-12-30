@@ -7,6 +7,7 @@ import com.sysadminanywhere.model.DisplayNamePattern;
 import com.sysadminanywhere.model.LoginPattern;
 import com.sysadminanywhere.model.Settings;
 import com.sysadminanywhere.security.AuthenticatedUser;
+import com.sysadminanywhere.service.DirectoryWriteRecovery;
 import com.sysadminanywhere.service.LocaleService;
 import com.sysadminanywhere.service.SettingsService;
 import com.sysadminanywhere.service.UsersService;
@@ -151,7 +152,7 @@ public class AddUserDialog extends Dialog {
             user.setLastName(txtLastName.getValue());
             user.setSamAccountName(txtAccountName.getValue());
             try {
-                UserEntry newUser = usersService.add(
+                usersService.add(
                         containerField.getValue(),
                         user,
                         txtPassword.getValue(),
@@ -160,17 +161,23 @@ public class AddUserDialog extends Dialog {
                         chkAccountDisabled.getValue(),
                         chkUserMustChangePassword.getValue());
 
-                onSearch.run();
-
-                Notification notification = Notification.show(getMessage("add_user_dialog.user_added"));
-                notification.addThemeVariants(NotificationVariant.LUMO_SUCCESS);
             } catch (Exception ex) {
+                if (DirectoryWriteRecovery.uncertain(ex)) {
+                    String key = DirectoryWriteRecovery.userMessage(() -> usersService.isVisibleAfterCreate(
+                            containerField.getValue(), user.getCn(), user.getSamAccountName()));
+                    close();
+                    Notification.show(getMessage(key), 10000, Notification.Position.MIDDLE);
+                    onSearch.run();
+                    return;
+                }
                 saveError.setText(DirectoryEditor.saveErrorMessage(ex, this::getMessage));
                 saveError.setVisible(true);
                 return;
             }
 
             close();
+            onSearch.run();
+            Notification.show(getMessage("add_user_dialog.user_added")).addThemeVariants(NotificationVariant.LUMO_SUCCESS);
         });
 
         saveButton.addThemeVariants(ButtonVariant.LUMO_PRIMARY);

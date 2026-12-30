@@ -1746,13 +1746,43 @@ public class LdapService {
         }
     }
 
+    @org.springframework.beans.factory.annotation.Value("${directory.openldap.lookup-dn:}")
+    private String lookupDn;
+    @org.springframework.beans.factory.annotation.Value("${directory.openldap.lookup-password:}")
+    private String lookupPassword;
+
+    void checkLookupAccount(Dn dn) throws Exception {
+        if (lookupDn != null && !lookupDn.isBlank()
+                && new javax.naming.ldap.LdapName(lookupDn).equals(new javax.naming.ldap.LdapName(dn.getName()))) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "The configured lookup account cannot be moved");
+        }
+    }
+
+    private Dn loginDn(LdapConnection connection, String login) throws Exception {
+        Dn direct = openLdap.userDn(login);
+        if (!openLdap.nested(false)) return direct;
+        if (lookupDn != null && !lookupDn.isBlank()) {
+            if (lookupPassword == null || lookupPassword.isBlank()) {
+                throw new AuthenticationServiceException("Missing OpenLDAP lookup credentials");
+            }
+            bindCatalogUser(connection, new Dn(lookupDn), lookupPassword);
+        } else {
+            connection.anonymousBind();
+        }
+        try {
+            return openLdap.resolve(connection, direct, false);
+        } catch (ResponseStatusException ambiguous) {
+            throw new BadCredentialsException("OpenLDAP account cannot be uniquely identified");
+        }
+    }
+
     private JwtResponse authenticateOpenLdap(String login, String password, String service) {
         if (password == null || password.isBlank() || !service.matches("[a-z0-9_-]{1,64}")) {
             throw new BadCredentialsException("Invalid OpenLDAP credentials");
         }
         try {
             return withConnection(connection -> {
-                Dn requestedDn = openLdap.userDn(login);
+                Dn requestedDn = loginDn(connection, login);
                 bindCatalogUser(connection, requestedDn, password);
                 Entry account = connection.lookup(requestedDn, "objectClass", "entryUUID");
                 String username = openLdap.accountName(account);
@@ -1795,7 +1825,7 @@ public class LdapService {
                 }
                 String password = catalogPassword(principal.service(), openLdapPasswordKey(principal.entryId()));
                 return withConnection(connection -> {
-                    Dn dn = openLdap.userDn(username);
+                    Dn dn = loginDn(connection, username);
                     bindCatalogUser(connection, dn, password);
                     Entry account = connection.lookup(dn, "objectClass", "entryUUID");
                     if (!principal.entryId().equals(openLdapEntryId(account))

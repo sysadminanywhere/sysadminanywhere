@@ -8,6 +8,8 @@
 
 A self-hosted web application for managing Microsoft Active Directory, working with FreeIPA and OpenLDAP, and browsing Microsoft Entra ID.
 
+[What's new in 5.5.0](docs/release-5.5.0.md) · [Upgrade and recovery](docs/upgrade-and-recovery.md)
+
 ![Sysadmin Screenshot](images/screen.png)
 
 ## 🚀 Overview
@@ -344,12 +346,18 @@ OPENLDAP_GROUPS_DN=ou=groups,dc=example,dc=test
 OPENLDAP_USER_RDN=uid
 OPENLDAP_USER_OBJECT_CLASS=inetOrgPerson
 OPENLDAP_OU_BASE_DN=
+OPENLDAP_LOOKUP_DN=
+OPENLDAP_LOOKUP_PASSWORD=
 OPENLDAP_POLICY_BASE_DN=
 LDAP_ADMIN_GROUP_DNS=cn=sysadminanywhere-admins,ou=groups,dc=example,dc=test
 OPENLDAP_READER_GROUP_DNS=cn=sysadminanywhere-readers,ou=groups,dc=example,dc=test
 ```
 
 Use the server's certificate hostname and add its issuing CA to the Directory JVM's truststore when needed. Users sign in with the value of their entry's RDN. OpenLDAP users need read access to their own `entryUUID`. They sign in again after upgrading from a build that issues tokens without an entry identity. Set `OPENLDAP_USER_RDN=cn` if user entries are named by `cn`. The user creation form uses the configured RDN and profile. Set an initial password with **Reset password** before the new user signs in. Signed-in users can change their passwords with **Change my password** and then sign in again. Set `OPENLDAP_OU_BASE_DN` to an existing branch to enable **Organizational units**. Browse child OUs with **Open** and **Parent**. Operators with LDAP add permission can create an OU under the branch they are viewing. With LDAP Modify DN permission they can also move or rename an OU within the configured branch. Operators with LDAP delete permission can delete empty OUs. Moving a subtree changes its descendant DNs. The OpenLDAP server applies its configured referential integrity rules to references to those DNs. For a separate-services deployment, set `DIRECTORY_PROVIDER` on both `main` and `directory`.
+
+To move entries between OUs, set `OPENLDAP_OU_BASE_DN` to the user or group base or a common ancestor such as `dc=example,dc=test`. This enables subtree search in the covered bases. Keep login names and group names unique throughout each tree. Before moving a user, verify that Directory can locate the user's DN in the destination before sign-in. If anonymous searches are restricted, configure `OPENLDAP_LOOKUP_DN` and supply `OPENLDAP_LOOKUP_PASSWORD` through your deployment's secret settings. Use a dedicated read-only account outside the managed subtree with access to search the login attribute and object class. Directory rebinds as the user before checking roles or performing changes.
+
+Enable server-side referential integrity for `member` and `uniqueMember` before moving referenced entries. Directory uses a single LDAP Modify DN operation and leaves reference updates to the server. POSIX `memberUid` values are unchanged. Verify membership after each move.
 
 Role groups must be direct children of the group base. Enter their DNs separated by semicolons. An admin group grants both roles. Leave the reader groups empty to grant read access to authenticated users. Configure LDAP access so the signed-in user can read their own entry, browse the intended user and group entries, and compare the `member` values of the role groups. Role mapping uses direct membership at sign-in. If `ALLOWED_GROUPS` is set, use `ROLE_READER` or `ROLE_ADMIN`.
 

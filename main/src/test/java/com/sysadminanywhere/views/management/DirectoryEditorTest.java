@@ -170,7 +170,8 @@ class DirectoryEditorTest {
         verifyNoInteractions(refresh);
         home.setValue("/srv/test");
         button(dialog, "common.save").click();
-        verify(client).updateOpenLdapUserAttributes("test", new OpenLdapUserDto.Attributes(null, null, "/srv/test"));
+        verify(client).updateOpenLdapUserAttributes("test", new OpenLdapUserDto.Update(null, null, "/srv/test",
+                new OpenLdapUserDto.Attributes("test", null, "/home/test")));
         verify(refresh).run();
     }
 
@@ -207,7 +208,7 @@ class DirectoryEditorTest {
         var dialog = edit("openldap", true);
         field(dialog, "update_group_dialog.description").setValue("new");
         button(dialog, "common.save").click();
-        verify(client).updateOpenLdapGroupDescription("test", new OpenLdapDescriptionDto("new"));
+        verify(client).updateOpenLdapGroupDescription("test", new OpenLdapDescriptionDto("new", List.of("initial")));
         verify(refresh).run();
     }
 

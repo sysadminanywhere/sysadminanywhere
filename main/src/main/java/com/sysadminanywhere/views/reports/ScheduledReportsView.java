@@ -197,7 +197,10 @@ public class ScheduledReportsView extends VerticalLayout implements HasDynamicTi
 
     private List<ReportItem> templates(String entry) {
         if (!service.isCatalog()) return reports.templates(entry);
-        return List.of(new ReportItem("catalog", "main_layout." + entry, "", "", null, null));
+        var list = new ReportItem("catalog", "main_layout." + entry, "", "", null, null);
+        return "groups".equals(entry)
+                ? List.of(list, new ReportItem("membership", "catalog.membership_report", "", "", null, null))
+                : List.of(list);
     }
 
     private void openEditor(ScheduledReportConfig source) {

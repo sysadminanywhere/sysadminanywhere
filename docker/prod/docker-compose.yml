@@ -5,7 +5,7 @@ services:
     image: postgres:17
     container_name: db
     environment:
-      POSTGRES_DB: ${DB_NAME}
+      POSTGRES_DB: ${DB_NAME:-sysadminanywhere}
       POSTGRES_USER: ${DB_USER}
       POSTGRES_PASSWORD: ${DB_PASSWORD}
     volumes:
@@ -51,7 +51,8 @@ services:
       - WEBHOOK_URL=http://n8n:5678/
       - GENERIC_TIMEZONE=UTC
     depends_on:
-      - db
+      db:
+        condition: service_healthy
     restart: unless-stopped
     volumes:
       - n8n_data:/home/node/.n8n
@@ -69,6 +70,8 @@ services:
       OPENLDAP_GROUPS_DN: ${OPENLDAP_GROUPS_DN:-}
       OPENLDAP_USER_RDN: ${OPENLDAP_USER_RDN:-uid}
       OPENLDAP_USER_OBJECT_CLASS: ${OPENLDAP_USER_OBJECT_CLASS:-inetOrgPerson}
+      OPENLDAP_LOOKUP_DN: ${OPENLDAP_LOOKUP_DN:-}
+      OPENLDAP_LOOKUP_PASSWORD: ${OPENLDAP_LOOKUP_PASSWORD:-}
       OPENLDAP_OU_BASE_DN: ${OPENLDAP_OU_BASE_DN:-}
       OPENLDAP_POLICY_BASE_DN: ${OPENLDAP_POLICY_BASE_DN:-}
       OPENLDAP_READER_GROUP_DNS: ${OPENLDAP_READER_GROUP_DNS:-}
@@ -105,7 +108,7 @@ services:
       DIRECTORY_SERVICE: http://directory:8080
       DIRECTORY_AUTH_MAX_ATTEMPTS: ${DIRECTORY_AUTH_MAX_ATTEMPTS:-5}
       DIRECTORY_AUTH_RETRY_DELAY_MS: ${DIRECTORY_AUTH_RETRY_DELAY_MS:-3000}
-      SCAN_CRON: ${INVENTORY_SCAN_CRON}
+      SCAN_CRON: ${INVENTORY_SCAN_CRON:-0 0 0 * * *}
       LDAP_USERNAME: ${INVENTORY_USERNAME}
       LDAP_PASSWORD: ${INVENTORY_PASSWORD}
       JWT_SECRET: ${JWT_SECRET}
@@ -130,7 +133,7 @@ services:
       DB_USER: ${DB_USER}
       DB_PASSWORD: ${DB_PASSWORD}
       DIRECTORY_SERVICE: http://directory:8080
-      SCAN_CRON: ${WEF_SCAN_CRON}
+      SCAN_CRON: ${WEF_SCAN_CRON:-0 0 0 * * *}
       WEF_SERVER: ${WEF_SERVER}
       WEF_PORT: ${WEF_PORT}
       WEF_USERNAME: ${WEF_USERNAME}

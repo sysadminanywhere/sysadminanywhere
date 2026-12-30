@@ -254,7 +254,8 @@ public class UsersView extends Div implements MenuControl, HasDynamicTitle, Befo
                 String key = DirectoryReturn.capture(grid, "AD", ROUTE, appliedFilter, filters.nameField().getValue(),
                         filters.availability.getValue(), filters.aiFilter,
                         positions.getOrDefault(item.getItem(), 0), name).remember(ui);
-                ui.navigate(ROUTE + "/" + name + "/details", DirectoryReturn.listParameters(key));
+                String segment = org.springframework.web.util.UriUtils.encodePathSegment(name, java.nio.charset.StandardCharsets.UTF_8);
+                ui.navigate(ROUTE + "/" + segment + "/details", DirectoryReturn.listParameters(key));
             });
         });
 

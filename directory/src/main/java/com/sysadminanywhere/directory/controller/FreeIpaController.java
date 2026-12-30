@@ -1,6 +1,5 @@
 package com.sysadminanywhere.directory.controller;
 
-import com.sysadminanywhere.directory.service.ChangeJournalService;
 import com.sysadminanywhere.common.directory.dto.FreeIpaSudoDto;
 import com.sysadminanywhere.directory.service.FreeIpaAdminService;
 import com.sysadminanywhere.common.directory.dto.FreeIpaPasswordPolicyDto;
@@ -25,11 +24,9 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/api/freeipa")
 public class FreeIpaController {
-    private final ChangeJournalService journal;
     private final FreeIpaAdminService admin;
 
-    public FreeIpaController(FreeIpaAdminService admin, ChangeJournalService journal) {
-        this.journal = journal;
+    public FreeIpaController(FreeIpaAdminService admin) {
         this.admin = admin;
     }
 
@@ -48,42 +45,42 @@ public class FreeIpaController {
     @PostMapping("/sudo/rules")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @PreAuthorize("hasRole('ADMIN')")
+    @CatalogWrite(resource = "sudo", parameter = "name")
     public void createSudoRule(Authentication actor, @RequestParam String name, @RequestBody FreeIpaSudoDto.Settings settings) {
         admin.saveSudoRule(actor, name, settings, true);
-        journal.recordCatalog(name, "sudo", "createSudoRule");
     }
 
     @PutMapping("/sudo/rules")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @PreAuthorize("hasRole('ADMIN')")
+    @CatalogWrite(resource = "sudo", parameter = "name")
     public void updateSudoRule(Authentication actor, @RequestParam String name, @RequestBody FreeIpaSudoDto.Settings settings) {
         admin.saveSudoRule(actor, name, settings, false);
-        journal.recordCatalog(name, "sudo", "updateSudoRule");
     }
 
     @DeleteMapping("/sudo/rules")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @PreAuthorize("hasRole('ADMIN')")
+    @CatalogWrite(resource = "sudo", parameter = "name")
     public void deleteSudoRule(Authentication actor, @RequestParam String name) {
         admin.deleteSudoRule(actor, name);
-        journal.recordCatalog(name, "sudo", "deleteSudoRule");
     }
 
     @PutMapping("/sudo/rules/status")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @PreAuthorize("hasRole('ADMIN')")
+    @CatalogWrite(resource = "sudo", parameter = "name")
     public void setSudoRuleEnabled(Authentication actor, @RequestParam String name, @RequestParam boolean enabled) {
         admin.setSudoRuleEnabled(actor, name, enabled);
-        journal.recordCatalog(name, "sudo", "setSudoRuleEnabled");
     }
 
     @PutMapping("/sudo/rules/options")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @PreAuthorize("hasRole('ADMIN')")
+    @CatalogWrite(resource = "sudo", parameter = "name")
     public void changeSudoOption(Authentication actor, @RequestParam String name, @RequestParam boolean add,
                                  @RequestBody SudoOption option) {
         admin.changeSudoOption(actor, name, option.value(), add);
-        journal.recordCatalog(name, "sudo", "changeSudoOption");
     }
 
     public record SudoOption(String value) {}
@@ -91,10 +88,10 @@ public class FreeIpaController {
     @PutMapping("/sudo/rules/category")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @PreAuthorize("hasRole('ADMIN')")
+    @CatalogWrite(resource = "sudo", parameter = "name")
     public void setSudoCategory(Authentication actor, @RequestParam String name,
                                 @RequestParam FreeIpaSudoDto.Category category, @RequestParam boolean all) {
         admin.setSudoCategory(actor, name, category, all);
-        journal.recordCatalog(name, "sudo", "setSudoCategory");
     }
 
     @GetMapping("/sudo/rules/members")
@@ -106,10 +103,10 @@ public class FreeIpaController {
     @PutMapping("/sudo/rules/members")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @PreAuthorize("hasRole('ADMIN')")
+    @CatalogWrite(resource = "sudo", parameter = "name")
     public void changeSudoMember(Authentication actor, @RequestParam String name, @RequestParam FreeIpaSudoDto.Member type,
                                  @RequestParam String value, @RequestParam boolean add) {
         admin.changeSudoMember(actor, name, type, value, add);
-        journal.recordCatalog(name, "sudo", "changeSudoMember");
     }
 
     @GetMapping("/sudo/catalog")
@@ -121,27 +118,27 @@ public class FreeIpaController {
     @PostMapping("/sudo/catalog")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @PreAuthorize("hasRole('ADMIN')")
+    @CatalogWrite(resource = "sudo", parameter = "name")
     public void createSudoCatalogEntry(Authentication actor, @RequestParam FreeIpaSudoDto.Catalog catalog, @RequestParam String name,
                                      @RequestBody FreeIpaSudoDto.Description settings) {
         admin.saveSudoCatalogEntry(actor, catalog, name, settings, true);
-        journal.recordCatalog(name, "sudo", "createSudoCatalogEntry");
     }
 
     @PutMapping("/sudo/catalog")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @PreAuthorize("hasRole('ADMIN')")
+    @CatalogWrite(resource = "sudo", parameter = "name")
     public void updateSudoCatalogEntry(Authentication actor, @RequestParam FreeIpaSudoDto.Catalog catalog, @RequestParam String name,
                                      @RequestBody FreeIpaSudoDto.Description settings) {
         admin.saveSudoCatalogEntry(actor, catalog, name, settings, false);
-        journal.recordCatalog(name, "sudo", "updateSudoCatalogEntry");
     }
 
     @DeleteMapping("/sudo/catalog")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @PreAuthorize("hasRole('ADMIN')")
+    @CatalogWrite(resource = "sudo", parameter = "name")
     public void deleteSudoCatalogEntry(Authentication actor, @RequestParam FreeIpaSudoDto.Catalog catalog, @RequestParam String name) {
         admin.deleteSudoCatalogEntry(actor, catalog, name);
-        journal.recordCatalog(name, "sudo", "deleteSudoCatalogEntry");
     }
 
     @GetMapping("/sudo/catalog/group-members")
@@ -153,9 +150,9 @@ public class FreeIpaController {
     @PutMapping("/sudo/catalog/group-members")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @PreAuthorize("hasRole('ADMIN')")
+    @CatalogWrite(resource = "sudo", parameter = "group")
     public void changeSudoCommandGroupMember(Authentication actor, @RequestParam String group, @RequestBody SudoCommandMembership request) {
         admin.changeSudoCommandGroupMember(actor, group, request.command(), request.add());
-        journal.recordCatalog(group, "sudo", "changeSudoCommandGroupMember");
     }
 
     public record SudoCommandMembership(String command, boolean add) {}
@@ -175,42 +172,42 @@ public class FreeIpaController {
     @PostMapping("/hbac/rules")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @PreAuthorize("hasRole('ADMIN')")
+    @CatalogWrite(resource = "hbac", parameter = "name")
     public void createHbacRule(Authentication actor, @RequestParam String name, @RequestBody FreeIpaHbacDto.Settings settings) {
         admin.saveHbacRule(actor, name, settings, true);
-        journal.recordCatalog(name, "hbac", "createHbacRule");
     }
 
     @PutMapping("/hbac/rules")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @PreAuthorize("hasRole('ADMIN')")
+    @CatalogWrite(resource = "hbac", parameter = "name")
     public void updateHbacRule(Authentication actor, @RequestParam String name, @RequestBody FreeIpaHbacDto.Settings settings) {
         admin.saveHbacRule(actor, name, settings, false);
-        journal.recordCatalog(name, "hbac", "updateHbacRule");
     }
 
     @DeleteMapping("/hbac/rules")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @PreAuthorize("hasRole('ADMIN')")
+    @CatalogWrite(resource = "hbac", parameter = "name")
     public void deleteHbacRule(Authentication actor, @RequestParam String name) {
         admin.deleteHbacRule(actor, name);
-        journal.recordCatalog(name, "hbac", "deleteHbacRule");
     }
 
     @PutMapping("/hbac/rules/status")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @PreAuthorize("hasRole('ADMIN')")
+    @CatalogWrite(resource = "hbac", parameter = "name")
     public void setHbacRuleEnabled(Authentication actor, @RequestParam String name, @RequestParam boolean enabled) {
         admin.setHbacRuleEnabled(actor, name, enabled);
-        journal.recordCatalog(name, "hbac", "setHbacRuleEnabled");
     }
 
     @PutMapping("/hbac/rules/category")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @PreAuthorize("hasRole('ADMIN')")
+    @CatalogWrite(resource = "hbac", parameter = "name")
     public void setHbacCategory(Authentication actor, @RequestParam String name,
                                 @RequestParam FreeIpaHbacDto.Category category, @RequestParam boolean all) {
         admin.setHbacCategory(actor, name, category, all);
-        journal.recordCatalog(name, "hbac", "setHbacCategory");
     }
 
     @GetMapping("/hbac/rules/members")
@@ -222,10 +219,10 @@ public class FreeIpaController {
     @PutMapping("/hbac/rules/members")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @PreAuthorize("hasRole('ADMIN')")
+    @CatalogWrite(resource = "hbac", parameter = "name")
     public void changeHbacMember(Authentication actor, @RequestParam String name, @RequestParam FreeIpaHbacDto.Member type,
                                  @RequestParam String value, @RequestParam boolean add) {
         admin.changeHbacMember(actor, name, type, value, add);
-        journal.recordCatalog(name, "hbac", "changeHbacMember");
     }
 
     @PostMapping("/hbac/test")
@@ -243,18 +240,18 @@ public class FreeIpaController {
     @PutMapping("/kerberos-policy")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @PreAuthorize("hasRole('ADMIN')")
+    @CatalogWrite(resource = "kerberos-policy", parameter = "username")
     public void saveKerberosPolicy(Authentication actor, @RequestParam(required = false) String username,
                                    @RequestBody FreeIpaKerberosPolicyDto policy) {
         admin.saveKerberosPolicy(actor, username, policy);
-        journal.recordCatalog(username == null ? "global" : username, "kerberos-policy", "saveKerberosPolicy");
     }
 
     @DeleteMapping("/kerberos-policy/user")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @PreAuthorize("hasRole('ADMIN')")
+    @CatalogWrite(resource = "kerberos-policy", parameter = "username")
     public void resetUserKerberosPolicy(Authentication actor, @RequestParam String username) {
         admin.resetUserKerberosPolicy(actor, username);
-        journal.recordCatalog(username, "kerberos-policy", "resetUserKerberosPolicy");
     }
 
     @GetMapping("/password-policies")
@@ -272,117 +269,117 @@ public class FreeIpaController {
     @PostMapping("/password-policies")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @PreAuthorize("hasRole('ADMIN')")
+    @CatalogWrite(resource = "password-policies", parameter = "name")
     public void createPasswordPolicy(Authentication actor, @RequestParam String name,
                                      @RequestBody Map<String, Integer> settings) {
         admin.savePasswordPolicy(actor, name, settings, true);
-        journal.recordCatalog(name, "password-policies", "createPasswordPolicy");
     }
 
     @PutMapping("/password-policies")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @PreAuthorize("hasRole('ADMIN')")
+    @CatalogWrite(resource = "password-policies", parameter = "name")
     public void updatePasswordPolicy(Authentication actor, @RequestParam String name,
                                      @RequestBody Map<String, Integer> settings) {
         admin.savePasswordPolicy(actor, name, settings, false);
-        journal.recordCatalog(name, "password-policies", "updatePasswordPolicy");
     }
 
     @DeleteMapping("/password-policies")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @PreAuthorize("hasRole('ADMIN')")
+    @CatalogWrite(resource = "password-policies", parameter = "name")
     public void deletePasswordPolicy(Authentication actor, @RequestParam String name) {
         admin.deletePasswordPolicy(actor, name);
-        journal.recordCatalog(name, "password-policies", "deletePasswordPolicy");
     }
 
     @PostMapping("/users")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @PreAuthorize("hasRole('ADMIN')")
+    @CatalogWrite(resource = "users", parameter = "name")
     public void createUser(Authentication actor, @RequestParam String name, @RequestBody NewUser user) {
         admin.createUser(actor, name, user.firstName(), user.lastName());
-        journal.recordCatalog(name, "users", "createUser");
     }
 
     @PutMapping("/users/attributes")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @PreAuthorize("hasRole('ADMIN')")
+    @CatalogWrite(resource = "users", parameter = "name")
     public void updateUserAttributes(Authentication actor, @RequestParam String name,
                                      @RequestBody Map<String, String> attributes) {
         admin.updateUserAttributes(actor, name, attributes);
-        journal.recordCatalog(name, "users", "updateUserAttributes");
     }
 
     @PutMapping("/users/email")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @PreAuthorize("hasRole('ADMIN')")
+    @CatalogWrite(resource = "users", parameter = "name")
     public void updateEmail(Authentication actor, @RequestParam String name, @RequestBody Email request) {
         admin.updateEmail(actor, name, request.email());
-        journal.recordCatalog(name, "users", "updateEmail");
     }
 
     @PutMapping("/users/password")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @PreAuthorize("hasRole('ADMIN')")
+    @CatalogWrite(resource = "users", parameter = "name")
     public void resetPassword(Authentication actor, @RequestParam String name, @RequestBody Password request) {
         admin.resetPassword(actor, name, request.password());
-        journal.recordCatalog(name, "users", "resetPassword");
     }
 
     @PutMapping("/users/preserve")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @PreAuthorize("hasRole('ADMIN')")
+    @CatalogWrite(resource = "users", parameter = "name")
     public void preserveUser(Authentication actor, @RequestParam String name) {
         admin.preserveUser(actor, name);
-        journal.recordCatalog(name, "users", "preserveUser");
     }
 
     @PutMapping("/users/restore")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @PreAuthorize("hasRole('ADMIN')")
+    @CatalogWrite(resource = "users", parameter = "name")
     public void restoreUser(Authentication actor, @RequestParam String name) {
         admin.restoreUser(actor, name);
-        journal.recordCatalog(name, "users", "restoreUser");
     }
 
     @DeleteMapping("/users")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @PreAuthorize("hasRole('ADMIN')")
+    @CatalogWrite(resource = "users", parameter = "name")
     public void deleteUser(Authentication actor, @RequestParam String name) {
         admin.deleteUser(actor, name);
-        journal.recordCatalog(name, "users", "deleteUser");
     }
 
     @PostMapping("/groups")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @PreAuthorize("hasRole('ADMIN')")
+    @CatalogWrite(resource = "groups", parameter = "name")
     public void createGroup(Authentication actor, @RequestParam String name, @RequestBody FreeIpaGroupSettings request) {
         admin.saveGroup(actor, name, request, true);
-        journal.recordCatalog(name, "groups", "createGroup");
     }
 
     @PutMapping("/groups/member-managers")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @PreAuthorize("hasRole('ADMIN')")
+    @CatalogWrite(resource = "groups", parameter = "name")
     public void changeMemberManager(Authentication actor, @RequestParam String name, @RequestParam String manager,
                                     @RequestParam boolean managerGroup, @RequestParam boolean add) {
         admin.changeMemberManager(actor, name, manager, managerGroup, add);
-        journal.recordCatalog(name, "groups", "changeMemberManager");
     }
 
     @PutMapping("/groups")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @PreAuthorize("hasRole('ADMIN')")
+    @CatalogWrite(resource = "groups", parameter = "name")
     public void updateGroup(Authentication actor, @RequestParam String name, @RequestBody FreeIpaGroupSettings request) {
         admin.saveGroup(actor, name, request, false);
-        journal.recordCatalog(name, "groups", "updateGroup");
     }
 
     @DeleteMapping("/groups")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @PreAuthorize("hasRole('ADMIN')")
+    @CatalogWrite(resource = "groups", parameter = "name")
     public void deleteGroup(Authentication actor, @RequestParam String name) {
         admin.deleteGroup(actor, name);
-        journal.recordCatalog(name, "groups", "deleteGroup");
     }
 
     public record NewUser(@com.fasterxml.jackson.annotation.JsonProperty(required = true) String firstName,
@@ -393,34 +390,34 @@ public class FreeIpaController {
     @PutMapping("/users/status")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @PreAuthorize("hasRole('ADMIN')")
+    @CatalogWrite(resource = "users", parameter = "username")
     public void setDisabled(Authentication actor, @RequestParam String username, @RequestParam boolean disabled) {
         admin.setDisabled(actor, username, disabled);
-        journal.recordCatalog(username, "users", "setDisabled");
     }
 
     @PutMapping("/groups/user-members")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @PreAuthorize("hasRole('ADMIN')")
+    @CatalogWrite(resource = "groups", parameter = "group")
     public void changeUserMember(Authentication actor, @RequestParam String group, @RequestParam String login,
                                  @RequestParam boolean add) {
         admin.changeUserMember(actor, group, login, add);
-        journal.recordCatalog(group, "groups", "changeUserMember");
     }
 
     @PutMapping("/groups/members")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @PreAuthorize("hasRole('ADMIN')")
+    @CatalogWrite(resource = "groups", parameter = "group")
     public void addMember(Authentication actor, @RequestParam String group, @RequestParam String member,
                           @RequestParam(defaultValue = "false") boolean nestedGroup) {
         admin.addMember(actor, group, member, nestedGroup);
-        journal.recordCatalog(group, "groups", "addMember");
     }
 
     @DeleteMapping("/groups/members")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @PreAuthorize("hasRole('ADMIN')")
+    @CatalogWrite(resource = "groups", parameter = "group")
     public void removeMember(Authentication actor, @RequestParam String group, @RequestParam String memberDn) {
         admin.removeMember(actor, group, memberDn);
-        journal.recordCatalog(group, "groups", "removeMember");
     }
 }

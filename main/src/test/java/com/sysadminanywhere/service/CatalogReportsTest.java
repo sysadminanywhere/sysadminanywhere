@@ -1,5 +1,6 @@
 package com.sysadminanywhere.service;
 
+import com.sysadminanywhere.common.directory.dto.CatalogMembershipReport;
 import com.sysadminanywhere.common.directory.dto.DirectorySearchResult.Entry;
 import com.sysadminanywhere.service.DirectoryBrowseService.CatalogPage;
 import org.junit.jupiter.api.Test;
@@ -20,6 +21,14 @@ class CatalogReportsTest {
                 new CatalogPage(List.of(new Entry(" ", "", "", null)), null, false))) {
             assertThrows(IllegalStateException.class, () -> CatalogReports.render(page, false));
         }
+    }
+
+    @Test
+    void neverExportsAnIncompleteMembershipGraph() {
+        var rows = List.of(new CatalogMembershipReport.Row("staff", "cn=staff,dc=test", "DIRECT", "UID", "alice"));
+        assertThrows(IllegalStateException.class, () -> CatalogReports.membershipCsv(new CatalogMembershipReport(rows, true)));
+        assertThrows(IllegalStateException.class, () -> CatalogReports.membershipCsv(null));
+        assertTrue(CatalogReports.membershipCsv(new CatalogMembershipReport(rows, false)).contains("alice"));
     }
 
     @Test

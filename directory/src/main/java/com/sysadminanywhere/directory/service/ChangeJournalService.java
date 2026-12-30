@@ -61,17 +61,39 @@ public class ChangeJournalService {
                     LocalDateTime.now(),
                     attributes(before),
                     attributes(after));
-            append(item);
+            append(item, false);
         } catch (RuntimeException exception) {
             log.warn("Unable to capture change journal entry", exception);
         }
     }
 
-    public synchronized void recordCatalog(String name, String resource, String operation) {
+    public synchronized void recordCatalog(String name, String resource, String operation, String actor,
+                                           int status, String batch, String member) {
         String action = operation.startsWith("create") ? "Created" : operation.startsWith("delete") ? "Deleted" : "Changed";
-        append(new ChangeJournalDto(UUID.randomUUID().toString(), name == null ? actor() : name,
+        String result = status == 207 ? "PARTIAL" : status >= 200 && status < 300 ? "SUCCESS"
+                : status == 403 ? "DENIED" : status >= 400 && status < 500 ? "REJECTED" : "ERROR";
+        Map<String, String> metadata = new LinkedHashMap<>();
+        metadata.put("operation", operation);
+        metadata.put("result", result);
+        metadata.put("status", Integer.toString(status));
+        if (member != null) metadata.put("member", member);
+        if (batch != null) metadata.put("batch", batch);
+        append(new ChangeJournalDto(UUID.randomUUID().toString(), name,
                 "organizational-units".equals(resource) && name != null && name.contains("=") ? name : "",
-                resource, action, actor(), LocalDateTime.now(), Map.of(), Map.of("operation", operation)));
+                resource, action, actor, LocalDateTime.now(), Map.of(), metadata), batch != null);
+    }
+
+    private void updateBatch(List<ChangeJournalDto> items, ChangeJournalDto event) {
+        var metadata = event.getAfter();
+        String batch = metadata.get("batch");
+        if (batch == null) return;
+        var related = items.stream().filter(row -> row != null && row.getAfter() != null
+                && event.getActor().equals(row.getActor()) && batch.equals(row.getAfter().get("batch"))
+                && metadata.get("operation").equals(row.getAfter().get("operation"))).toList();
+        boolean success = "SUCCESS".equals(metadata.get("result"));
+        boolean mixed = related.stream().anyMatch(row -> "PARTIAL".equals(row.getAfter().get("batchResult"))
+                || success != "SUCCESS".equals(row.getAfter().get("result")));
+        if (mixed) related.forEach(row -> row.getAfter().put("batchResult", "PARTIAL"));
     }
 
     public List<ChangeJournalDto> catalogHistory(Map<String, String> filters, boolean administrator) {
@@ -79,10 +101,11 @@ public class ChangeJournalService {
         return find(filters).stream().filter(item -> administrator || caller.equals(item.getActor())).toList();
     }
 
-    private void append(ChangeJournalDto item) {
+    private void append(ChangeJournalDto item, boolean batched) {
         try {
             List<ChangeJournalDto> items = read();
             items.add(item);
+            if (batched) updateBatch(items, item);
             if (items.size() > maxEntries) {
                 items = new ArrayList<>(items.subList(items.size() - maxEntries, items.size()));
             }

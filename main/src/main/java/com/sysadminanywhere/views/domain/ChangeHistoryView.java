@@ -157,6 +157,15 @@ public class ChangeHistoryView extends Div implements HasDynamicTitle {
         grid.addColumn("distinguishedName").setHeader(message("change_history_view.distinguished_name")).setAutoWidth(true);
         grid.addColumn("objectClass").setHeader(message("audit_view.object_class")).setAutoWidth(true);
         grid.addColumn("action").setHeader(message("change_history_view.action")).setAutoWidth(true);
+        if (browse.catalog() instanceof DirectoryBrowseService.LdapCatalog) {
+            grid.addColumn(item -> {
+                var metadata = item.getAfter();
+                String key = metadata == null ? "unknown" : metadata.getOrDefault("result", "unknown");
+                String result = message("change_history_view.result." + key);
+                return metadata != null && "PARTIAL".equals(metadata.get("batchResult"))
+                        ? result + " · " + message("change_history_view.result.PARTIAL") : result;
+            }).setHeader(message("change_history_view.result")).setAutoWidth(true);
+        }
         grid.addColumn("actor").setHeader(message("change_history_view.actor")).setAutoWidth(true);
         grid.addColumn("changedAt").setHeader(message("change_history_view.changed")).setAutoWidth(true);
         grid.addItemClickListener(event -> showDetails(event.getItem()));

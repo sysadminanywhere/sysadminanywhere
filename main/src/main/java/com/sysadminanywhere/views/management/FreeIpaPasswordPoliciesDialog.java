@@ -62,7 +62,7 @@ final class FreeIpaPasswordPoliciesDialog extends Dialog {
             policies.setItems(listing.policies());
             status.setText(listing.truncated() ? text("limit") : "");
         } catch (RestClientException exception) {
-            status.setText(text("read_error"));
+            status.setText(readError(exception));
         }
     }
 
@@ -97,14 +97,14 @@ final class FreeIpaPasswordPoliciesDialog extends Dialog {
             });
             if (group.getValue().isBlank() || (create && !values.containsKey("cospriority"))
                     || values.values().stream().anyMatch(value -> value < 0)) {
-                result.setText(text("write_invalid"));
+                result.setText(text("policy_invalid"));
                 return;
             }
             if (!create && values.isEmpty()) {
                 editor.close();
                 return;
             }
-            if (update(result, () -> {
+            if (updatePasswordPolicy(result, () -> {
                 if (create) directory.createPasswordPolicy(group.getValue().strip(), values);
                 else directory.updatePasswordPolicy(policy.name(), values);
             })) editor.close();
@@ -120,7 +120,7 @@ final class FreeIpaPasswordPoliciesDialog extends Dialog {
         confirm.setCancelable(true);
         confirm.setCancelText(text("cancel"));
         confirm.setConfirmText(text("delete"));
-        confirm.addConfirmListener(event -> update(status, () -> directory.deletePasswordPolicy(policy.name())));
+        confirm.addConfirmListener(event -> updatePasswordPolicy(status, () -> directory.deletePasswordPolicy(policy.name())));
         confirm.open();
     }
 
@@ -146,7 +146,7 @@ final class FreeIpaPasswordPoliciesDialog extends Dialog {
                     if (value != null) values.add(new Span(text("policy_" + key) + ": " + value));
                 });
             } catch (RestClientException exception) {
-                values.add(new Span(text("read_error")));
+                values.add(new Span(readError(exception)));
             }
         });
         dialog.add(new HorizontalLayout(username, load), values);
@@ -183,17 +183,14 @@ final class FreeIpaPasswordPoliciesDialog extends Dialog {
                     Integer newLife = life.getValue();
                     Integer newRenew = renew.getValue();
                     if ((newLife != null && newLife < 0) || (newRenew != null && newRenew < 0)) {
-                        result.setText(text("write_invalid"));
+                        result.setText(text("policy_invalid"));
                         return;
                     }
                     var changes = new FreeIpaKerberosPolicyDto(
                             java.util.Objects.equals(newLife, policy.lifetimeSeconds()) ? null : newLife,
                             java.util.Objects.equals(newRenew, policy.renewableSeconds()) ? null : newRenew);
                     if (changes.lifetimeSeconds() == null && changes.renewableSeconds() == null) return;
-                    if (update(result, () -> directory.saveKerberosPolicy(user, changes))) {
-                        load.click();
-                        result.setText(text("write_done"));
-                    }
+                    updateKerberos(result, () -> directory.saveKerberosPolicy(user, changes), load::click);
                 });
                 editor.add(new HorizontalLayout(life, renew), save);
                 if (!user.isEmpty()) {
@@ -205,17 +202,14 @@ final class FreeIpaPasswordPoliciesDialog extends Dialog {
                         confirmation.setCancelText(text("cancel"));
                         confirmation.setConfirmText(text("ticket_reset"));
                         confirmation.addConfirmListener(confirmEvent -> {
-                            if (update(result, () -> directory.resetUserKerberosPolicy(user))) {
-                                load.click();
-                                result.setText(text("write_done"));
-                            }
+                            updateKerberos(result, () -> directory.resetUserKerberosPolicy(user), load::click);
                         });
                         confirmation.open();
                     }));
                 }
                 result.setText("");
             } catch (RestClientException exception) {
-                result.setText(text("read_error"));
+                result.setText(readError(exception));
             }
         });
         dialog.add(new HorizontalLayout(username, load), editor, result);
@@ -224,11 +218,28 @@ final class FreeIpaPasswordPoliciesDialog extends Dialog {
         load.click();
     }
 
+    private String readError(RestClientException exception) {
+        return text(exception instanceof HttpClientErrorException.Forbidden ? "policy_read_denied" : "read_error");
+    }
+
+    private boolean updatePasswordPolicy(Span result, Runnable operation) {
+        if (!update(result, operation)) return false;
+        refresh();
+        return true;
+    }
+
+    void updateKerberos(Span result, Runnable operation, Runnable reload) {
+        if (!update(result, operation)) return;
+        result.setText("");
+        reload.run();
+        if (result.getText().isEmpty()) result.setText(text("write_done"));
+    }
+
     private boolean update(Span result, Runnable operation) {
         try {
             operation.run();
         } catch (HttpClientErrorException.BadRequest exception) {
-            result.setText(text("write_invalid"));
+            result.setText(text("policy_invalid"));
             return false;
         } catch (HttpClientErrorException.Forbidden exception) {
             result.setText(text("write_denied"));
@@ -240,7 +251,6 @@ final class FreeIpaPasswordPoliciesDialog extends Dialog {
             result.setText(text("write_error"));
             return false;
         }
-        refresh();
         return true;
     }
 

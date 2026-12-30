@@ -37,6 +37,8 @@ In FreeIPA and OpenLDAP, administrators can select users, open **⋯**, and add 
 
 **OpenLDAP search.** With `OPENLDAP_USER_RDN=cn`, sign in with the CN. You can also search by Unix login (`uid`) even if it differs from the CN. On a `posixAccount` card, `uid` is the Unix login and `uidNumber` is the numeric ID. In this configuration the CN identifies the entry and is read-only in the editor.
 
+**Move an OpenLDAP entry.** Select one user or group in the list and choose **Move to OU**. Check the current DN, enter the full destination OU DN under the corresponding base and confirm. For example, a user under `ou=people,dc=example,dc=test` can move to `ou=east,ou=people,dc=example,dc=test`. The name stays the same. If the entry moved or the name is ambiguous, refresh the list and check the DN. This requires ADMIN, a configured OU branch and LDAP permissions. Check sign-in lookup and server-side reference updates for `member` and `uniqueMember` before moving. Verify sign-in and membership afterwards. POSIX `memberUid` values remain unchanged.
+
 **OpenLDAP group members.** Enter a DN for `groupOfNames` and `groupOfUniqueNames`, or a Unix login (`uid`) for `posixGroup`. When an ACL hides required membership, the card reports access denied. Effective membership may be incomplete. Server rules may still apply when no individual password policy assignment is visible.
 
 **Directory capabilities.** In OpenLDAP, select **Directory capabilities** under **Users** or **Groups** to check the user class, login attribute, OU base DN and whether your role can manage OUs and password policies. LDAP permissions can further restrict writes. Under **Users**, open **Directory schema** to search for an object class or attribute type.
@@ -481,6 +483,8 @@ Select **Run report** to preview and download CSV. Use **My saved reports** to s
 
 ### 8.3 Scheduled reports
 
+After recovery, open the original directory workspace and download a file from the run history. If the run appears but the file is unavailable, ask the administrator to check the [report archive path](upgrade-and-recovery.md). It must match the path used before recovery.
+
 Open **Reports → Scheduled reports** (`/reports/scheduled`) as an administrator. Choose a daily or weekly run, time zone and, for weekly runs, day of the week. Existing weekly schedules default to Monday in the server time zone. Built-in templates support PDF and CSV. Reports from the builder produce CSV. Configure SMTP only if you want to send results as email attachments.
 
 For automatic runs against Active Directory, create a new API token with the `directory:read` scope under **Settings → API tokens**. Set `REPORTS_DIRECTORY_API_TOKEN` in the main application's environment. In Docker, put the value in `docker/prod/.env` and recreate the `sysadminanywhere` container. Reissue older tokens that do not retain the issuing session's directory context. **Run now** uses the administrator's current sign-in.
@@ -603,7 +607,17 @@ Service "About" page with product/version information.
 
 ## FreeIPA / OpenLDAP
 
-In FreeIPA and OpenLDAP, open Change history under Management. It records successful operations through the application with the actor, target and time. It excludes passwords, attribute snapshots and changes made with other tools. Readers see their own events. Application administrators (ADMIN) see the catalog history and manage schedules.
+When you edit an OpenLDAP user or group description, the server checks the original values. If another administrator has saved changes, copy your draft, reopen the card and compare the latest values before saving again.
+
+For FreeIPA and OpenLDAP, open Management → Change history. The journal shows the time, actor, target, action and outcome of authenticated requests. Open an event to see the operation and HTTP status. If access is denied before the request body is parsed, the resource type stands in for an unavailable target name. Older entries without an outcome display Unknown.
+
+For bulk membership and account status changes, Partial means some requests in the batch succeeded and others did not. Check individual results before retrying. Unsent rows have no journal entry. Readers see only their own events. Application administrators (ADMIN) see the catalog history and manage schedules. The journal excludes passwords, request bodies, attribute snapshots and changes made with other tools.
+
+On the Groups page, choose **Group membership** and download the CSV. It covers all visible groups regardless of list filters. To schedule it as ADMIN, choose the `groups` category, **Group membership** and CSV.
+
+The `Scope` column marks direct links including nested groups as `DIRECT`. Rows marked `EFFECTIVE` include users reached through nested groups. Each user DN appears once per source group in the effective set. POSIX login names (`UID`) are separate from DNs. `NO_VISIBLE_MEMBERS` means an optional attribute had no visible values. LDAP permissions can silently hide entries or individual values.
+
+Detected truncation, unresolved references and exceeded limits prevent file generation. Each run supports up to 1,000 groups, 50,000 direct links, 5,000 distinct user DNs, 1,000,000 traversal steps and 100,000 output rows.
 
 Choose users or groups for a CSV of the available fields. Results over the 1,000-row limit, missing identifiers or duplicate names fail the run without a file. Run now uses the current session. For automatic runs set `REPORTS_LDAP_USERNAME` and `REPORTS_LDAP_PASSWORD` in Main for a dedicated account with only the READER application role. Restrict its read access in the directory. Schedules, output and history are stored separately per provider.
 
@@ -623,7 +637,7 @@ All paths below are relative to `/api/reports/schedules`.
 | GET | /runs | Up to 100 recent runs |
 | GET | /files/`{name}` | Download by the file field of a run |
 
-This console example creates a disabled schedule without recipients. For AD replace `catalog` with `users` for the standard users report. FreeIPA and OpenLDAP support CSV for users or groups with the `catalog` template. AD supports CSV/PDF templates and custom CSV with `reportId` set to `custom` and a `definition`. For weekly reports use `WEEKLY` and a `dayOfWeek` such as `MONDAY`. The time zone defaults to the server zone.
+This console example creates a disabled schedule without recipients. For AD replace `catalog` with `users` for the standard users report. For FreeIPA and OpenLDAP use `catalog` for user or group lists, or `entry: "groups"` and `reportId: "membership"` for membership CSV. AD supports CSV/PDF templates and custom CSV with `reportId` set to `custom` and a `definition`. For weekly reports use `WEEKLY` and a `dayOfWeek` such as `MONDAY`. The time zone defaults to the server zone.
 
 ```js
 const base = '/api/reports/schedules'
@@ -641,3 +655,11 @@ console.log(await response.json())
 ```
 
 Check status even on HTTP 200. Run states are COMPLETED, WARNING and FAILED. HTTP errors include 400 for invalid input, 401 for reads without a session, 403 for denied access or invalid CSRF and 404 for missing schedules or files.
+
+## FreeIPA delegation
+
+The ADMIN application role exposes management commands. FreeIPA checks each operation against the signed-in operator’s permissions. In the group card, enter a manager login or select the option to assign a group. A manager can change membership. Assigning a manager requires separate permissions.
+
+Open Password policies in Users. Reading a policy requires access to that policy. Delegate group password changes and Kerberos ticket lifetimes separately. For Kerberos, enter a user login. Leaving it blank selects the global policy. Resetting a user policy restores inheritance.
+
+If access is denied, check the operator’s permissions in FreeIPA. If the policy cannot be reloaded after a write, verify the current value before retrying.

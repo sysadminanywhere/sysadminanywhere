@@ -77,7 +77,7 @@ final class LdapEntryEditor {
                 catalog.client().updateGroup(name, new FreeIpaGroupSettings(description.getValue(),
                         convert.getValue() ? Boolean.TRUE : null, changeGid ? Long.valueOf(number) : null));
             } else {
-                catalog.client().updateOpenLdapGroupDescription(name, new OpenLdapDescriptionDto(description.getValue()));
+                catalog.client().updateOpenLdapGroupDescription(name, new OpenLdapDescriptionDto(description.getValue(), descriptions));
             }
             return null;
         });
@@ -147,8 +147,8 @@ final class LdapEntryEditor {
             if (cn.getValue().equals(attributes.commonName())
                     && detail.getValue().equals(posix ? attributes.homeDirectory() : attributes.surname())) return "";
             if (!original.equals(catalog.client().openLdapUserDetails(name))) return "catalog.changed";
-            catalog.client().updateOpenLdapUserAttributes(name, new OpenLdapUserDto.Attributes(
-                    cnLogin ? null : cn.getValue(), posix ? null : detail.getValue(), posix ? detail.getValue() : null));
+            catalog.client().updateOpenLdapUserAttributes(name, new OpenLdapUserDto.Update(
+                    cnLogin ? null : cn.getValue(), posix ? null : detail.getValue(), posix ? detail.getValue() : null, attributes));
             return null;
         });
     }

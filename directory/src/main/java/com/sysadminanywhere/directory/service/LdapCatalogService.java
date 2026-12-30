@@ -45,6 +45,17 @@ import java.util.LinkedHashMap;
 
 @Service
 public class LdapCatalogService {
+    // Bound the lock count even when clients submit arbitrary DNs. One Directory instance
+    // must compare and modify a given entry without another editor interleaving a write.
+    private final Object[] editLocks = java.util.stream.Stream.generate(Object::new).limit(256).toArray();
+
+    private void editEntry(Dn key, LdapService.LdapConnectionOperation<Void> edit) {
+        String normalized = key.getNormName().toLowerCase(java.util.Locale.ROOT);
+        synchronized (editLocks[Math.floorMod(normalized.hashCode(), editLocks.length)]) {
+            ldapService.executeAsCatalogUser(edit);
+        }
+    }
+
     private static final int SEARCH_LIMIT = 100;
     private static final List<String> PASSWORD_POLICY_FIELDS = List.of(
             "pwdMinLength", "pwdCheckQuality", "pwdInHistory", "pwdMinAge", "pwdMaxAge",
@@ -107,7 +118,7 @@ public class LdapCatalogService {
 
     public List<String> groupMembers(String group) {
         return ldapService.executeAsCatalogUser(connection -> {
-            Dn dn = openLdap.enabled() ? openLdap.groupDn(group) : freeIpa.groupDn(group);
+            Dn dn = openLdap.enabled() ? openLdap.resolve(connection, openLdap.groupDn(group), true) : freeIpa.groupDn(group);
             Entry entry = openLdap.enabled()
                     ? connection.lookup(dn, "objectClass", "member", "uniqueMember", "memberUid")
                     : connection.lookup(dn, "member", "objectClass");
@@ -174,12 +185,13 @@ public class LdapCatalogService {
     public void assignOpenLdapPasswordPolicy(String login, OpenLdapPasswordPolicyDto.Assignment assignment) throws LdapException {
         ensureOpenLdap();
         openLdap.policyBaseDn();
-        var userDn = openLdapUserDn(login);
+        var direct = openLdapUserDn(login);
         if (assignment.clear() == (assignment.policyDn() != null)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Specify a policy DN or explicitly clear the assignment");
         }
         var target = assignment.clear() ? null : openLdap.assignablePolicyDn(assignment.policyDn());
         ldapService.executeAsCatalogUser(connection -> {
+            var userDn = openLdap.resolve(connection, direct, false);
             requireOpenLdapUser(connection.lookup(userDn, "objectClass"));
             if (target != null && !OpenLdapProfile.objectClass(connection.lookup(target, "objectClass"), "pwdPolicy")) {
                 throw new ResponseStatusException(HttpStatus.NOT_FOUND, "LDAP password policy not found");
@@ -213,8 +225,9 @@ public class LdapCatalogService {
     public void resetOpenLdapPassword(String login, String newPassword) throws LdapException {
         ensureOpenLdap();
         validatePasswordInput(newPassword);
-        var target = openLdapUserDn(login);
+        var direct = openLdapUserDn(login);
         ldapService.executeAsCatalogUser(connection -> {
+            var target = openLdap.resolve(connection, direct, false);
             requireOpenLdapUser(connection.lookup(target, "objectClass"));
             modifyOpenLdapPassword(connection, target, null, newPassword);
             return null;
@@ -260,8 +273,9 @@ public class LdapCatalogService {
     public void changeOpenLdapAccountLock(String login, OpenLdapPasswordPolicyDto.AccountAction action) throws LdapException {
         ensureOpenLdap();
         openLdap.policyBaseDn();
-        var userDn = openLdapUserDn(login);
+        var direct = openLdapUserDn(login);
         ldapService.executeAsCatalogUser(connection -> {
+            var userDn = openLdap.resolve(connection, direct, false);
             requireOpenLdapUser(connection.lookup(userDn, "objectClass"));
             var request = new ModifyRequestImpl();
             request.setName(userDn);
@@ -284,8 +298,9 @@ public class LdapCatalogService {
 
     public OpenLdapPasswordPolicyDto openLdapUserPasswordPolicy(String login) throws LdapException {
         ensureOpenLdap();
-        var userDn = openLdapUserDn(login);
+        var direct = openLdapUserDn(login);
         return ldapService.executeAsCatalogUser(connection -> {
+            var userDn = openLdap.resolve(connection, direct, false);
             var user = requireOpenLdapUser(connection.lookup(userDn, "objectClass", "pwdPolicySubentry", "pwdAccountLockedTime"));
             String reference = text(user, "pwdPolicySubentry");
             String lockedTime = text(user, "pwdAccountLockedTime");
@@ -316,11 +331,12 @@ public class LdapCatalogService {
     public Map<String, List<String>> openLdapCard(String name, boolean group) throws LdapException {
         ensureOpenLdap();
         if (group) validateOpenLdapGroupName(name);
-        Dn dn = group ? openLdap.groupDn(name) : openLdapUserDn(name);
+        Dn direct = group ? openLdap.groupDn(name) : openLdapUserDn(name);
         String[] attributes = group
                 ? new String[]{"entryUUID", "objectClass", "cn", "description", "gidNumber"}
                 : new String[]{"entryUUID", "objectClass", "uid", "cn", "sn", "mail", "description", "uidNumber", "gidNumber", "homeDirectory"};
         return ldapService.executeAsCatalogUser(connection -> {
+            var dn = openLdap.resolve(connection, direct, group);
             var entry = connection.lookup(dn, attributes);
             if (group) {
                 if (OpenLdapProfile.catalogMemberAttribute(entry) == null) {
@@ -341,9 +357,10 @@ public class LdapCatalogService {
 
     public OpenLdapUserDto.Details openLdapUserDetails(String login) throws LdapException {
         ensureOpenLdap();
-        var dn = openLdapUserDn(login);
+        var direct = openLdapUserDn(login);
         boolean posix = "posixAccount".equals(openLdap.userObjectClass());
         return ldapService.executeAsCatalogUser(connection -> {
+            var dn = openLdap.resolve(connection, direct, false);
             String detail = posix ? "homeDirectory" : "sn";
             var entry = requireOpenLdapUser(connection.lookup(dn, "objectClass", "cn", detail));
             var attributes = new OpenLdapUserDto.Attributes(text(entry, "cn"), posix ? null : text(entry, "sn"),
@@ -352,9 +369,9 @@ public class LdapCatalogService {
         });
     }
 
-    public void updateOpenLdapUserAttributes(String login, OpenLdapUserDto.Attributes change) throws LdapException {
+    public void updateOpenLdapUserAttributes(String login, OpenLdapUserDto.Update change) throws LdapException {
         ensureOpenLdap();
-        Dn dn = openLdapUserDn(login);
+        Dn direct = openLdapUserDn(login);
         boolean posix = "posixAccount".equals(openLdap.userObjectClass());
         boolean cnLogin = "cn".equals(openLdap.loginAttribute());
         if (cnLogin ? change.commonName() != null : !validUserField(change.commonName(), 256)) {
@@ -365,9 +382,11 @@ public class LdapCatalogService {
                 || !validUserField(change.surname(), 256)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid attributes for the configured user profile");
         }
-        ldapService.executeAsCatalogUser(connection -> {
+        editEntry(direct, connection -> {
+            var dn = openLdap.resolve(connection, direct, false);
             String detail = posix ? "homeDirectory" : "sn";
             var entry = requireOpenLdapUser(connection.lookup(dn, "objectClass", "cn", detail));
+            checkExpectedUser(entry, posix, change.expected());
             var request = new ModifyRequestImpl();
             request.setName(dn);
             if (!cnLogin) replaceSingleUserValue(request, entry, "cn", change.commonName());
@@ -403,6 +422,15 @@ public class LdapCatalogService {
         return openLdap.userDn(login);
     }
 
+    static void checkExpectedUser(Entry entry, boolean posix, OpenLdapUserDto.Attributes expected) throws LdapException {
+        if (expected == null) return;
+        var actual = new OpenLdapUserDto.Attributes(text(entry, "cn"), posix ? null : text(entry, "sn"),
+                posix ? text(entry, "homeDirectory") : null);
+        if (!expected.equals(actual)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "The user changed since it was opened");
+        }
+    }
+
     static void replaceSingleUserValue(ModifyRequest request, Entry entry, String attribute, String replacement)
             throws LdapException {
         Attribute current = entry.get(attribute);
@@ -425,7 +453,8 @@ public class LdapCatalogService {
         ensureOpenLdap();
         String base = openLdap.configuredOuBaseDn();
         return ldapService.executeAsCatalogUser(connection ->
-                new OpenLdapCapabilities(base, operator && base != null, operator && openLdap.hasPolicyBase()));
+                new OpenLdapCapabilities(base, operator && base != null, operator && openLdap.hasPolicyBase(),
+                        operator && openLdap.nested(false), operator && openLdap.nested(true)));
     }
 
     public OpenLdapOuDto.Scope openLdapOuScope() {
@@ -541,21 +570,63 @@ public class LdapCatalogService {
 
     public void updateOpenLdapOuDescription(String unitDn, String description) throws LdapException {
         ensureOpenLdap();
-        updateOpenLdapDescription(openLdap.managedOuDn(unitDn), description,
+        updateOpenLdapDescription(openLdap.managedOuDn(unitDn), description, null, false,
                 entry -> OpenLdapProfile.objectClass(entry, "organizationalUnit"));
+    }
+
+    public void moveOpenLdapEntry(String name, boolean group, OpenLdapOuDto.Move move) throws LdapException {
+        ensureOpenLdap();
+        if (group) validateOpenLdapGroupName(name);
+        Dn direct = group ? openLdap.groupDn(name) : openLdapUserDn(name);
+        if (!validUserField(move.sourceDn(), 4096)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Missing current DN");
+        }
+        ldapService.executeAsCatalogUser(connection -> {
+            Dn parent = openLdap.destination(move.parentDn(), group);
+            Dn source = openLdap.resolve(connection, direct, group);
+            try {
+                if (!new javax.naming.ldap.LdapName(source.getName()).equals(new javax.naming.ldap.LdapName(move.sourceDn()))) {
+                    throw new ResponseStatusException(HttpStatus.CONFLICT, "The entry has moved");
+                }
+            } catch (javax.naming.InvalidNameException invalid) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid source DN");
+            }
+            Entry entry = connection.lookup(source, "objectClass");
+            if (group) {
+                requireOpenLdapGroup(entry);
+                openLdap.requireUnprotectedGroup(source);
+                openLdap.requireUnprotectedGroup(new Dn(source.getRdn().getName() + "," + parent));
+            } else {
+                requireOpenLdapUser(entry);
+                ldapService.checkLookupAccount(source);
+            }
+            if (!OpenLdapProfile.objectClass(connection.lookup(parent, "objectClass"), "organizationalUnit")) {
+                throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Destination OU not found");
+            }
+            if (source.getParent().equals(parent)) return null;
+            var request = new ModifyDnRequestImpl();
+            request.setName(source);
+            request.setNewRdn(source.getRdn());
+            request.setNewSuperior(parent);
+            request.setDeleteOldRdn(true);
+            requireEntryChangeSuccess(connection.modifyDn(request).getLdapResult().getResultCode());
+            return null;
+        });
     }
 
     public void renameOpenLdapGroup(String group, String name) throws LdapException {
         ensureOpenLdap();
         validateOpenLdapGroupName(group);
         validateOpenLdapGroupName(name);
-        var source = openLdap.groupDn(group);
+        var direct = openLdap.groupDn(group);
         var target = openLdap.groupDn(name);
-        openLdap.requireUnprotectedGroup(source);
-        openLdap.requireUnprotectedGroup(target);
         ldapService.executeAsCatalogUser(connection -> {
+            var source = openLdap.resolve(connection, direct, true);
+            openLdap.requireUnprotectedGroup(source);
+            openLdap.requireUnprotectedGroup(new Dn(target.getRdn().getName() + "," + source.getParent()));
             requireOpenLdapGroup(connection.lookup(source, "objectClass"));
             if (group.equals(name)) return null;
+            checkNameAvailable(connection, target, true, source);
             renameOpenLdapEntry(connection, source, target);
             return null;
         });
@@ -564,9 +635,10 @@ public class LdapCatalogService {
     public void deleteOpenLdapGroup(String group) throws LdapException {
         ensureOpenLdap();
         validateOpenLdapGroupName(group);
-        var dn = openLdap.groupDn(group);
-        openLdap.requireUnprotectedGroup(dn);
+        var direct = openLdap.groupDn(group);
         ldapService.executeAsCatalogUser(connection -> {
+            var dn = openLdap.resolve(connection, direct, true);
+            openLdap.requireUnprotectedGroup(dn);
             requireOpenLdapGroup(connection.lookup(dn, "objectClass"));
             deleteOpenLdapEntry(connection, dn);
             return null;
@@ -581,19 +653,25 @@ public class LdapCatalogService {
 
     public void renameOpenLdapUser(String login, String newLogin) throws LdapException {
         ensureOpenLdap();
-        var source = openLdapUserDn(login);
+        var direct = openLdapUserDn(login);
         var target = openLdapUserDn(newLogin);
         ldapService.executeAsCatalogUser(connection -> {
+            var source = openLdap.resolve(connection, direct, false);
             requireOpenLdapUser(connection.lookup(source, "objectClass"));
-            if (!login.equals(newLogin)) renameOpenLdapEntry(connection, source, target);
+            if (!login.equals(newLogin)) {
+                ldapService.checkLookupAccount(source);
+                checkNameAvailable(connection, target, false, source);
+                renameOpenLdapEntry(connection, source, target);
+            }
             return null;
         });
     }
 
     public void deleteOpenLdapUser(String login) throws LdapException {
         ensureOpenLdap();
-        var dn = openLdapUserDn(login);
+        var direct = openLdapUserDn(login);
         ldapService.executeAsCatalogUser(connection -> {
+            var dn = openLdap.resolve(connection, direct, false);
             requireOpenLdapUser(connection.lookup(dn, "objectClass"));
             deleteOpenLdapEntry(connection, dn);
             return null;
@@ -626,23 +704,32 @@ public class LdapCatalogService {
         };
     }
 
-    public void updateOpenLdapGroupDescription(String group, String description) throws LdapException {
+    public void updateOpenLdapGroupDescription(String group, String description, List<String> expected) throws LdapException {
         ensureOpenLdap();
         validateOpenLdapGroupName(group);
-        updateOpenLdapDescription(openLdap.groupDn(group), description,
+        updateOpenLdapDescription(openLdap.groupDn(group), description, expected, true,
                 entry -> OpenLdapProfile.catalogMemberAttribute(entry) != null);
     }
 
-    private void updateOpenLdapDescription(Dn dn, String description, java.util.function.Predicate<Entry> supported) {
+    private void updateOpenLdapDescription(Dn direct, String description, List<String> expected, boolean group, java.util.function.Predicate<Entry> supported) {
         if (description == null || description.length() > 1024 || description.chars().anyMatch(Character::isISOControl)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid description");
         }
-        ldapService.executeAsCatalogUser(connection -> {
-            if (!supported.test(connection.lookup(dn, "objectClass"))) {
+        editEntry(direct, connection -> {
+            Dn dn = group ? openLdap.resolve(connection, direct, true) : direct;
+            var entry = connection.lookup(dn, "objectClass", "description");
+            if (!supported.test(entry)) {
                 throw new ResponseStatusException(HttpStatus.NOT_FOUND, "LDAP entry not found");
             }
             var request = new ModifyRequestImpl();
             request.setName(dn);
+            if (expected != null) {
+                var current = entry.get("description");
+                if (expected.size() > 1 || (current == null ? !expected.isEmpty() :
+                        current.size() != 1 || !expected.equals(List.of(current.getString())))) {
+                    throw new ResponseStatusException(HttpStatus.CONFLICT, "The group description changed");
+                }
+            }
             String[] values = description.isBlank() ? new String[0] : new String[]{description};
             request.addModification(new DefaultModification(ModificationOperation.REPLACE_ATTRIBUTE, "description", values));
             var code = connection.modify(request).getLdapResult().getResultCode();
@@ -657,8 +744,21 @@ public class LdapCatalogService {
         });
     }
 
+    private void checkNameAvailable(LdapConnection connection, Dn target, boolean group, Dn source) throws Exception {
+        if (!openLdap.nested(group)) return;
+        Dn resolved = openLdap.resolve(connection, target, group);
+        if (!resolved.equals(source) && (!resolved.equals(target) || connection.exists(target))) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "The name is already in use");
+        }
+    }
+
     private void addOpenLdapEntry(Entry entry) {
         ldapService.executeAsCatalogUser(connection -> {
+            if (OpenLdapProfile.catalogMemberAttribute(entry) != null) {
+                checkNameAvailable(connection, entry.getDn(), true, null);
+            } else if (OpenLdapProfile.objectClass(entry, openLdap.userObjectClass())) {
+                checkNameAvailable(connection, entry.getDn(), false, null);
+            }
             var request = new AddRequestImpl();
             request.setEntry(entry);
             var code = connection.add(request).getLdapResult().getResultCode();
@@ -748,7 +848,7 @@ public class LdapCatalogService {
         ensureOpenLdap();
         validateOpenLdapGroupName(group);
         ldapService.executeAsCatalogUser(connection -> {
-            Dn groupDn = openLdap.groupDn(group);
+            Dn groupDn = openLdap.resolve(connection, openLdap.groupDn(group), true);
             var entry = connection.lookup(groupDn, "objectClass");
             String attribute = OpenLdapProfile.catalogMemberAttribute(entry);
             if (attribute == null) {
@@ -756,7 +856,7 @@ public class LdapCatalogService {
             }
             String value;
             if (byLogin) {
-                var user = connection.lookup(openLdap.userDn(member), "objectClass", "uid");
+                var user = connection.lookup(openLdap.resolve(connection, openLdap.userDn(member), false), "objectClass", "uid");
                 value = openLdap.userMembershipValue(attribute, user);
             } else {
                 value = openLdap.validateGroupMember(attribute, member, add);
@@ -804,7 +904,7 @@ public class LdapCatalogService {
         return ldapService.executeAsCatalogUser(connection -> {
             SearchRequest request = new SearchRequestImpl();
             request.setBase(base);
-            request.setScope(SearchScope.ONELEVEL);
+            request.setScope(openLdap.nested(base.equals(openLdap.groupsDn())) ? SearchScope.SUBTREE : SearchScope.ONELEVEL);
             request.setFilter(filter);
             request.setSizeLimit(limit + 1L);
             request.setTimeLimit(10);
@@ -881,7 +981,7 @@ public class LdapCatalogService {
         return null;
     }
 
-    private String text(Entry entry, String attribute) throws LdapException {
+    private static String text(Entry entry, String attribute) throws LdapException {
         Attribute value = entry.get(attribute);
         return value == null ? "" : value.getString();
     }

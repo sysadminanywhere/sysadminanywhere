@@ -66,8 +66,9 @@ public class UserDetailsView extends Div implements BeforeEnterObserver, MenuCon
     @Override
     public void beforeEnter(BeforeEnterEvent event) {
         back = DirectoryReturn.listParameters(event.getLocation().getQueryParameters());
-        id = event.getRouteParameters().get("id").
-                orElse(null);
+        id = event.getRouteParameters().get("id")
+                .map(segment -> org.springframework.web.util.UriUtils.decode(segment, java.nio.charset.StandardCharsets.UTF_8))
+                .orElse(null);
 
         updateView();
     }
@@ -109,7 +110,7 @@ public class UserDetailsView extends Div implements BeforeEnterObserver, MenuCon
                     avatar.setImageResource(resource);
                 }
 
-                memberOf.update(usersService.getLdapService(), id);
+                memberOf.updateByDn(usersService.getLdapService(), user.getDistinguishedName());
             } else {
                 user = null;
                 error = "catalog.missing";

@@ -1,5 +1,6 @@
 package com.sysadminanywhere.client.directory;
 
+import com.sysadminanywhere.common.directory.dto.CatalogMembershipReport;
 import com.sysadminanywhere.common.directory.dto.FreeIpaGroupSettings;
 import com.sysadminanywhere.common.directory.dto.FreeIpaSudoDto;
 import com.sysadminanywhere.common.directory.dto.DirectorySearchResult;
@@ -16,6 +17,7 @@ import com.sysadminanywhere.common.directory.dto.FreeIpaPasswordPolicyDto;
 import com.sysadminanywhere.common.directory.dto.FreeIpaKerberosPolicyDto;
 import com.sysadminanywhere.common.directory.dto.FreeIpaHbacDto;
 import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.service.annotation.GetExchange;
 import org.springframework.web.service.annotation.DeleteExchange;
@@ -34,6 +36,9 @@ public interface LdapCatalogClient {
 
     @GetExchange("/api/openldap/schema")
     OpenLdapSchemaDto openLdapSchema();
+
+    @GetExchange("/api/{provider}/groups/membership-report")
+    CatalogMembershipReport membershipReport(@PathVariable String provider);
 
     @GetExchange("/api/openldap/groups/effective-members")
     OpenLdapMembershipDto effectiveOpenLdapMembers(@RequestParam String group);
@@ -65,6 +70,12 @@ public interface LdapCatalogClient {
     @GetExchange("/api/openldap/users/attributes")
     OpenLdapUserDto.Details openLdapUserDetails(@RequestParam String login);
 
+    @PutExchange("/api/openldap/users/location")
+    void moveOpenLdapUser(@RequestParam String login, @RequestBody OpenLdapOuDto.Move move);
+
+    @PutExchange("/api/openldap/groups/location")
+    void moveOpenLdapGroup(@RequestParam String group, @RequestBody OpenLdapOuDto.Move move);
+
     @PutExchange("/api/openldap/users/login")
     void renameOpenLdapUser(@RequestParam String login, @RequestBody OpenLdapUserDto.Rename request);
 
@@ -72,7 +83,7 @@ public interface LdapCatalogClient {
     void deleteOpenLdapUser(@RequestParam String login);
 
     @PutExchange("/api/openldap/users/attributes")
-    void updateOpenLdapUserAttributes(@RequestParam String login, @RequestBody OpenLdapUserDto.Attributes attributes);
+    void updateOpenLdapUserAttributes(@RequestParam String login, @RequestBody OpenLdapUserDto.Update attributes);
 
     @PostExchange("/api/openldap/users")
     void createOpenLdapUser(@RequestBody OpenLdapUserDto user);
@@ -259,9 +270,18 @@ public interface LdapCatalogClient {
     @PutExchange("/api/freeipa/users/status")
     void setDisabled(@RequestParam String username, @RequestParam boolean disabled);
 
+    @PutExchange("/api/freeipa/users/status")
+    void setDisabled(@RequestParam String username, @RequestParam boolean disabled,
+                          @RequestHeader("X-Catalog-Batch") String batch);
+
     @PutExchange("/api/{provider}/groups/user-members")
     void changeUserMember(@PathVariable String provider, @RequestParam String group,
                           @RequestParam String login, @RequestParam boolean add);
+
+    @PutExchange("/api/{provider}/groups/user-members")
+    void changeUserMember(@PathVariable String provider, @RequestParam String group,
+                          @RequestParam String login, @RequestParam boolean add,
+                          @RequestHeader("X-Catalog-Batch") String batch);
 
     @PutExchange("/api/freeipa/groups/members")
     void addMember(@RequestParam String group, @RequestParam String member, @RequestParam boolean nestedGroup);

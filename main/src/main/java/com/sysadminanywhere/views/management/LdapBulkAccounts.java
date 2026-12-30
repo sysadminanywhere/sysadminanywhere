@@ -61,7 +61,7 @@ final class LdapBulkAccounts {
     private void changeState(boolean disabled) {
         if (!hasSelection()) return;
         String action = labels.text(disabled ? "users_view.bulk_disable" : "users_view.bulk_enable");
-        confirm(action, selectedNames(), name -> client.setDisabled(name, disabled));
+        confirm(action, selectedNames(), (name, batch) -> client.setDisabled(name, disabled, batch));
     }
 
     private void membership(boolean add) {
@@ -84,12 +84,12 @@ final class LdapBulkAccounts {
                     }
                     dialog.close();
                     confirm(action + " — " + group, names,
-                            name -> client.changeUserMember(provider, group, name, add));
+                            (name, batch) -> client.changeUserMember(provider, group, name, add, batch));
                 }));
         dialog.open();
     }
 
-    private void confirm(String action, List<String> names, Consumer<String> operation) {
+    private void confirm(String action, List<String> names, java.util.function.BiConsumer<String, String> operation) {
         var dialog = new Dialog();
         dialog.setHeaderTitle(action);
         dialog.add(new Paragraph(labels.text("bulk.preview", String.join(", ", names))));
@@ -97,7 +97,8 @@ final class LdapBulkAccounts {
         cancel.setAutofocus(true);
         var confirm = new Button(labels.text("common.yes"), event -> {
             dialog.close();
-            var results = apply(provider, names, operation);
+            String batch = java.util.UUID.randomUUID().toString();
+            var results = apply(provider, names, name -> operation.accept(name, batch));
             refresh.run();
             var report = new Dialog();
             report.setHeaderTitle(action);

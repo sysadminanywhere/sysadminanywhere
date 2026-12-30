@@ -7,6 +7,10 @@ import org.apache.directory.api.ldap.model.exception.LdapException;
 import org.apache.directory.api.ldap.model.exception.LdapNoPermissionException;
 import org.apache.directory.api.ldap.model.name.Dn;
 import org.apache.directory.api.ldap.model.message.ModifyDnRequest;
+import org.apache.directory.api.ldap.model.message.SearchRequestImpl;
+import org.apache.directory.api.ldap.model.message.SearchResultEntry;
+import org.apache.directory.api.ldap.model.message.SearchScope;
+import org.apache.directory.api.ldap.model.message.ResultCodeEnum;
 import org.apache.directory.api.ldap.model.message.ModifyDnRequestImpl;
 import org.apache.directory.ldap.client.api.LdapConnection;
 import org.springframework.beans.factory.annotation.Value;
@@ -95,6 +99,70 @@ public final class OpenLdapProfile {
 
     Dn groupDn(String group) throws LdapException {
         return new Dn("cn=" + Rdn.escapeValue(group) + "," + groupsDn);
+    }
+
+    boolean nested(boolean group) {
+        if (ouBase == null) return false;
+        try {
+            return new LdapName((group ? groupsDn : usersDn).getName()).startsWith(ouBase);
+        } catch (InvalidNameException invalid) {
+            return false;
+        }
+    }
+
+    static boolean inOuTree(LdapName name, LdapName base) {
+        if (!name.startsWith(base)) return false;
+        for (int i = base.size(); i < name.size(); i++) {
+            var rdn = name.getRdn(i);
+            if (rdn.size() != 1 || !"ou".equalsIgnoreCase(rdn.getType())) return false;
+        }
+        return true;
+    }
+
+    Dn destination(String parent, boolean group) throws Exception {
+        if (parent == null || parent.isBlank()) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Missing OU");
+        if (!nested(group)) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "OU moves are not configured");
+        Dn dn = ouParentDn(parent);
+        if (!inOuTree(new LdapName(dn.getName()), new LdapName((group ? groupsDn : usersDn).getName()))) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Outside the configured entry base");
+        }
+        return dn;
+    }
+
+    // Existing APIs identify entries by login or group name. Never choose the first of several matches.
+    Dn resolve(LdapConnection connection, Dn expected, boolean group) throws Exception {
+        if (!nested(group)) return expected;
+        String attribute = group ? "cn" : loginAttribute;
+        String value = new Rdn(expected.getRdn().getName()).getValue().toString();
+        String type = group ? "(|(objectClass=groupOfNames)(objectClass=groupOfUniqueNames)(objectClass=posixGroup))"
+                : "(objectClass=" + userObjectClass + ")";
+        var request = new SearchRequestImpl();
+        request.setBase(group ? groupsDn : usersDn);
+        request.setScope(SearchScope.SUBTREE);
+        request.setFilter("(&" + type + "(" + attribute + "=" + LdapService.escapeFilterValue(value) + "))");
+        request.addAttributes("1.1");
+        request.setSizeLimit(2);
+        request.setTimeLimit(10);
+        Dn found = null;
+        try (var cursor = connection.search(request)) {
+            while (cursor.next()) {
+                if (!(cursor.get() instanceof SearchResultEntry result)) {
+                    throw new ResponseStatusException(HttpStatus.CONFLICT, "Incomplete LDAP name search");
+                }
+                Dn candidate = result.getEntry().getDn();
+                if (!new Rdn(candidate.getRdn().getName()).equals(new Rdn(expected.getRdn().getName()))) continue;
+                if (found != null) throw new ResponseStatusException(HttpStatus.CONFLICT, "Ambiguous LDAP name");
+                found = candidate;
+            }
+            var code = cursor.getSearchResultDone().getLdapResult().getResultCode();
+            if (code == ResultCodeEnum.INSUFFICIENT_ACCESS_RIGHTS || code == ResultCodeEnum.NO_SUCH_OBJECT) {
+                if (found == null) return expected;
+            }
+            if (code != ResultCodeEnum.SUCCESS) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "Incomplete LDAP name search");
+            }
+        }
+        return found == null ? expected : found;
     }
 
     void requireUnprotectedGroup(Dn dn) {
@@ -269,13 +337,22 @@ public final class OpenLdapProfile {
                 LdapName name = new LdapName(member);
                 var people = new LdapName(usersDn.getName());
                 var groups = new LdapName(groupsDn.getName());
-                if ((name.startsWith(people) && name.size() == people.size() + 1)
+                if ((nested(false) && isMemberDn(name, people, loginAttribute))
+                        || (nested(true) && isMemberDn(name, groups, "cn"))
+                        || (name.startsWith(people) && name.size() == people.size() + 1)
                         || (name.startsWith(groups) && name.size() == groups.size() + 1)) return name.toString();
             } catch (InvalidNameException exception) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid LDAP member DN", exception);
             }
         }
         throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Member must match the group schema and configured bases");
+    }
+
+    private static boolean isMemberDn(LdapName name, LdapName base, String attribute) {
+        if (name.size() <= base.size()) return false;
+        var leaf = name.getRdn(name.size() - 1);
+        return leaf.size() == 1 && attribute.equalsIgnoreCase(leaf.getType())
+                && inOuTree((LdapName) name.getPrefix(name.size() - 1), base);
     }
 
     static String catalogMemberAttribute(Entry group) {

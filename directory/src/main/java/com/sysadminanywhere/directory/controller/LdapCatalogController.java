@@ -32,10 +32,13 @@ import java.util.List;
 public class LdapCatalogController {
     private final ChangeJournalService journal;
     private final LdapCatalogService directory;
+    private final com.sysadminanywhere.directory.service.CatalogMembershipService reports;
 
     private final OpenLdapMembershipService membership;
 
-    public LdapCatalogController(LdapCatalogService directory, OpenLdapMembershipService membership, ChangeJournalService journal) {
+    public LdapCatalogController(LdapCatalogService directory, OpenLdapMembershipService membership, ChangeJournalService journal,
+                                 com.sysadminanywhere.directory.service.CatalogMembershipService reports) {
+        this.reports = reports;
         this.journal = journal;
         this.directory = directory;
         this.membership = membership;
@@ -56,6 +59,11 @@ public class LdapCatalogController {
     @GetMapping({"/api/freeipa/groups/members", "/api/openldap/groups/members"})
     public List<String> members(@RequestParam String group) {
         return directory.groupMembers(group);
+    }
+
+    @GetMapping({"/api/openldap/groups/membership-report", "/api/freeipa/groups/membership-report"})
+    public com.sysadminanywhere.common.directory.dto.CatalogMembershipReport membershipReport() {
+        return reports.report();
     }
 
     @GetMapping("/api/openldap/groups/effective-members")
@@ -80,33 +88,33 @@ public class LdapCatalogController {
 
     @PutMapping("/api/openldap/users/password-policy")
     @ResponseStatus(HttpStatus.NO_CONTENT)
+    @CatalogWrite(resource = "users", parameter = "login")
     public void assignOpenLdapPasswordPolicy(@RequestParam String login, @RequestBody OpenLdapPasswordPolicyDto.Assignment request)
             throws LdapException {
         directory.assignOpenLdapPasswordPolicy(login, request);
-        journal.recordCatalog(login, "users", "assignOpenLdapPasswordPolicy");
     }
 
     @PutMapping("/api/openldap/users/password/change")
     @ResponseStatus(HttpStatus.NO_CONTENT)
+    @CatalogWrite(resource = "users", parameter = "")
     public void changeOpenLdapPassword(@RequestBody OpenLdapPasswordChangeDto.Change request) {
         directory.changeOpenLdapPassword(request.currentPassword(), request.newPassword());
-        journal.recordCatalog(null, "users", "changeOpenLdapPassword");
     }
 
     @PutMapping("/api/openldap/users/password/reset")
     @ResponseStatus(HttpStatus.NO_CONTENT)
+    @CatalogWrite(resource = "users", parameter = "login")
     public void resetOpenLdapPassword(@RequestParam String login, @RequestBody OpenLdapPasswordChangeDto.Reset request)
             throws LdapException {
         directory.resetOpenLdapPassword(login, request.newPassword());
-        journal.recordCatalog(login, "users", "resetOpenLdapPassword");
     }
 
     @PutMapping("/api/openldap/users/account-lock")
     @ResponseStatus(HttpStatus.NO_CONTENT)
+    @CatalogWrite(resource = "users", parameter = "login")
     public void changeOpenLdapAccountLock(@RequestParam String login,
                                          @RequestParam OpenLdapPasswordPolicyDto.AccountAction action) throws LdapException {
         directory.changeOpenLdapAccountLock(login, action);
-        journal.recordCatalog(login, "users", "changeOpenLdapAccountLock");
     }
 
     @GetMapping("/api/openldap/users/password-policy")
@@ -124,34 +132,49 @@ public class LdapCatalogController {
         return directory.openLdapUserDetails(login);
     }
 
+    @PutMapping("/api/openldap/users/location")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @CatalogWrite(resource = "users", parameter = "login")
+    public void moveOpenLdapUser(@RequestParam String login, @RequestBody OpenLdapOuDto.Move move) throws LdapException {
+        directory.moveOpenLdapEntry(login, false, move);
+    }
+
+    @PutMapping("/api/openldap/groups/location")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @CatalogWrite(resource = "groups", parameter = "group")
+    public void moveOpenLdapGroup(@RequestParam String group, @RequestBody OpenLdapOuDto.Move move) throws LdapException {
+        directory.moveOpenLdapEntry(group, true, move);
+    }
+
     @PutMapping("/api/openldap/users/login")
     @ResponseStatus(HttpStatus.NO_CONTENT)
+    @CatalogWrite(resource = "users", parameter = "login")
     public void renameOpenLdapUser(@RequestParam String login, @RequestBody OpenLdapUserDto.Rename request)
             throws LdapException {
         directory.renameOpenLdapUser(login, request.login());
-        journal.recordCatalog(login, "users", "renameOpenLdapUser");
     }
 
     @DeleteMapping("/api/openldap/users")
     @ResponseStatus(HttpStatus.NO_CONTENT)
+    @CatalogWrite(resource = "users", parameter = "login")
     public void deleteOpenLdapUser(@RequestParam String login) throws LdapException {
         directory.deleteOpenLdapUser(login);
-        journal.recordCatalog(login, "users", "deleteOpenLdapUser");
     }
 
     @PutMapping("/api/openldap/users/attributes")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void updateOpenLdapUserAttributes(@RequestParam String login, @RequestBody OpenLdapUserDto.Attributes request)
+    @CatalogWrite(resource = "users", parameter = "login")
+    public void updateOpenLdapUserAttributes(@RequestParam String login, @RequestBody OpenLdapUserDto.Update request)
             throws LdapException {
         directory.updateOpenLdapUserAttributes(login, request);
-        journal.recordCatalog(login, "users", "updateOpenLdapUserAttributes");
     }
 
     @PostMapping("/api/openldap/users")
     @ResponseStatus(HttpStatus.CREATED)
-    public void createOpenLdapUser(@RequestBody OpenLdapUserDto request) throws LdapException {
+    @CatalogWrite(resource = "users", parameter = "")
+    public void createOpenLdapUser(@RequestBody OpenLdapUserDto request, jakarta.servlet.http.HttpServletRequest http) throws LdapException {
+        http.setAttribute(CatalogWrite.TARGET, request.login());
         directory.createOpenLdapUser(request);
-        journal.recordCatalog(request.login(), "users", "createOpenLdapUser");
     }
 
     @GetMapping("/api/openldap/organizational-units")
@@ -167,77 +190,79 @@ public class LdapCatalogController {
 
     @PostMapping("/api/openldap/organizational-units")
     @ResponseStatus(HttpStatus.CREATED)
-    public void createOpenLdapOu(@RequestBody OpenLdapOuDto request) throws LdapException {
+    @CatalogWrite(resource = "organizational-units", parameter = "")
+    public void createOpenLdapOu(@RequestBody OpenLdapOuDto request, jakarta.servlet.http.HttpServletRequest http) throws LdapException {
+        http.setAttribute(CatalogWrite.TARGET, request.name());
         directory.createOpenLdapOu(request);
-        journal.recordCatalog(request.name(), "organizational-units", "createOpenLdapOu");
     }
 
     @PostMapping("/api/openldap/groups")
     @ResponseStatus(HttpStatus.CREATED)
-    public void createOpenLdapGroup(@RequestBody OpenLdapGroupDto request) throws LdapException {
+    @CatalogWrite(resource = "groups", parameter = "")
+    public void createOpenLdapGroup(@RequestBody OpenLdapGroupDto request, jakarta.servlet.http.HttpServletRequest http) throws LdapException {
+        http.setAttribute(CatalogWrite.TARGET, request.name());
         directory.createOpenLdapGroup(request);
-        journal.recordCatalog(request.name(), "groups", "createOpenLdapGroup");
     }
 
     @DeleteMapping("/api/openldap/organizational-units")
     @ResponseStatus(HttpStatus.NO_CONTENT)
+    @CatalogWrite(resource = "organizational-units", parameter = "dn")
     public void deleteOpenLdapOu(@RequestParam String dn) throws LdapException {
         directory.deleteOpenLdapOu(dn);
-        journal.recordCatalog(dn, "organizational-units", "deleteOpenLdapOu");
     }
 
     @PutMapping("/api/openldap/organizational-units/location")
     @ResponseStatus(HttpStatus.NO_CONTENT)
+    @CatalogWrite(resource = "organizational-units", parameter = "dn")
     public void relocateOpenLdapOu(@RequestParam String dn, @RequestBody OpenLdapOuDto.Relocation request)
             throws LdapException {
         directory.relocateOpenLdapOu(dn, request);
-        journal.recordCatalog(dn, "organizational-units", "relocateOpenLdapOu");
     }
 
     @PutMapping("/api/openldap/organizational-units/description")
     @ResponseStatus(HttpStatus.NO_CONTENT)
+    @CatalogWrite(resource = "organizational-units", parameter = "dn")
     public void updateOpenLdapOuDescription(@RequestParam String dn, @RequestBody OpenLdapDescriptionDto request)
             throws LdapException {
         directory.updateOpenLdapOuDescription(dn, request.description());
-        journal.recordCatalog(dn, "organizational-units", "updateOpenLdapOuDescription");
     }
 
     @PutMapping("/api/openldap/groups/name")
     @ResponseStatus(HttpStatus.NO_CONTENT)
+    @CatalogWrite(resource = "groups", parameter = "group")
     public void renameOpenLdapGroup(@RequestParam String group, @RequestBody OpenLdapGroupDto.Rename request)
             throws LdapException {
         directory.renameOpenLdapGroup(group, request.name());
-        journal.recordCatalog(group, "groups", "renameOpenLdapGroup");
     }
 
     @DeleteMapping("/api/openldap/groups")
     @ResponseStatus(HttpStatus.NO_CONTENT)
+    @CatalogWrite(resource = "groups", parameter = "group")
     public void deleteOpenLdapGroup(@RequestParam String group) throws LdapException {
         directory.deleteOpenLdapGroup(group);
-        journal.recordCatalog(group, "groups", "deleteOpenLdapGroup");
     }
 
     @PutMapping("/api/openldap/groups/description")
     @ResponseStatus(HttpStatus.NO_CONTENT)
+    @CatalogWrite(resource = "groups", parameter = "group")
     public void updateOpenLdapGroupDescription(@RequestParam String group, @RequestBody OpenLdapDescriptionDto request)
             throws LdapException {
-        directory.updateOpenLdapGroupDescription(group, request.description());
-        journal.recordCatalog(group, "groups", "updateOpenLdapGroupDescription");
+        directory.updateOpenLdapGroupDescription(group, request.description(), request.expected());
     }
 
     @PutMapping("/api/openldap/groups/user-members")
     @ResponseStatus(HttpStatus.NO_CONTENT)
+    @CatalogWrite(resource = "groups", parameter = "group")
     public void changeUserMember(@RequestParam String group, @RequestParam String login, @RequestParam boolean add) {
         directory.changeOpenLdapUserMember(group, login, add);
-        journal.recordCatalog(group, "groups", "changeUserMember");
     }
 
     @PutMapping("/api/openldap/groups/members")
     @ResponseStatus(HttpStatus.NO_CONTENT)
+    @CatalogWrite(resource = "groups", parameter = "group")
     public void changeOpenLdapGroupMember(@RequestParam String group, @RequestParam boolean add,
                                          @RequestBody MembershipChange change) {
         directory.changeOpenLdapGroupMember(group, change.member(), add);
-        journal.recordCatalog(group, "groups", "changeOpenLdapGroupMember");
     }
 
     public record MembershipChange(String member) {}

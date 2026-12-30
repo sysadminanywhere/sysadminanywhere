@@ -7,7 +7,10 @@ import com.sysadminanywhere.security.UiAuthorization;
 import com.sysadminanywhere.service.DirectoryBrowseService.CatalogAdapter;
 import com.sysadminanywhere.service.DirectoryBrowseService.LdapCatalog;
 import com.sysadminanywhere.service.LocaleService;
+import com.sysadminanywhere.service.CatalogReports;
 import com.vaadin.flow.component.Component;
+import com.vaadin.flow.component.dialog.Dialog;
+import com.vaadin.flow.component.notification.Notification;
 import com.vaadin.flow.router.QueryParameters;
 import com.vaadin.flow.component.button.Button;
 import com.vaadin.flow.component.grid.Grid;
@@ -95,6 +98,9 @@ public final class CatalogListController {
             export.getElement().setAttribute("download", true);
             export.setVisible(false);
             filters.addAction(export);
+            if (groups && ldap != null) {
+                filters.addAction(new Button(text("catalog.membership_report"), event -> membershipReport(ldap)));
+            }
         }
         entries.getElement().setAttribute("aria-label", text(groups ? "main_layout.groups" : "main_layout.users"));
         bulk = !groups && ldap != null && UiAuthorization.isAdmin()
@@ -293,6 +299,25 @@ public final class CatalogListController {
 
     private void load(URI page) {
         load(page, null);
+    }
+
+    private void membershipReport(LdapCatalog ldap) {
+        try {
+            var report = ldap.client().membershipReport(ldap.provider());
+            byte[] data = CatalogReports.membershipCsv(report).getBytes(StandardCharsets.UTF_8);
+            var file = new StreamResource("group-membership.csv", () -> new ByteArrayInputStream(data));
+            file.setContentType("text/csv; charset=UTF-8");
+            file.setCacheTime(0);
+            Anchor download = new Anchor(file, text("report_parameters.csv"));
+            download.getElement().setAttribute("download", true);
+            Dialog dialog = new Dialog();
+            dialog.setHeaderTitle(text("catalog.membership_report"));
+            dialog.add(new VerticalLayout(new Span(text("catalog.membership_scope")), download));
+            dialog.getFooter().add(new Button(text("common.close"), event -> dialog.close()));
+            dialog.open();
+        } catch (RestClientException | IllegalStateException failure) {
+            Notification.show(text("catalog.membership_failed"), 8000, Notification.Position.MIDDLE);
+        }
     }
 
     private void updateExport() {

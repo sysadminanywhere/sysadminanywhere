@@ -38,7 +38,7 @@ public class OpenLdapMembershipService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid OpenLDAP group name");
         }
         var root = profile.groupDn(group);
-        return ldap.executeAsCatalogUser(connection -> readEffectiveMembers(connection, root));
+        return ldap.executeAsCatalogUser(connection -> readEffectiveMembers(connection, profile.resolve(connection, root, true)));
     }
 
     OpenLdapMembershipDto readEffectiveMembers(LdapConnection connection, Dn root)
@@ -87,8 +87,8 @@ public class OpenLdapMembershipService {
                     partial = true;
                     continue;
                 }
-                boolean isUserDn = isDirectChild(name, people);
-                boolean isGroupDn = isDirectChild(name, groups);
+                boolean isUserDn = isCatalogChild(name, people, false);
+                boolean isGroupDn = isCatalogChild(name, groups, true);
                 if (!isUserDn && !isGroupDn) {
                     partial = true;
                     continue;
@@ -115,8 +115,9 @@ public class OpenLdapMembershipService {
         return new OpenLdapMembershipDto(sorted, partial);
     }
 
-    private static boolean isDirectChild(LdapName name, LdapName parent) {
-        return name.size() == parent.size() + 1 && name.startsWith(parent);
+    private boolean isCatalogChild(LdapName name, LdapName parent, boolean group) {
+        return name.size() > parent.size() && (profile.nested(group) || name.size() == parent.size() + 1)
+                && OpenLdapProfile.inOuTree((LdapName) name.getPrefix(name.size() - 1), parent);
     }
 
     private static Entry lookup(LdapConnection connection, Dn dn) throws LdapException {

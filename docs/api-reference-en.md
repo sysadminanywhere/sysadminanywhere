@@ -51,16 +51,18 @@ Use `/api/freeipa` or `/api/openldap` for the corresponding provider. An LDAP JW
 | Method and path (after the provider prefix) | Parameters |
 | --- | --- |
 | `GET /users`, `GET /groups` | Optional `query`. Returns `entries` and `limitReached`. |
+| `GET /groups/membership-report` | Direct links and effective members across visible groups. Do not export when `partial=true`. For CSV through the Main schedules API use `entry=groups`, `reportId=membership`, `format=CSV`. |
 | `GET /groups/members` | `group`. Returns direct member DNs or POSIX login names. |
 | `GET /organizational-units` (OpenLDAP) | Optional `parentDn` within the configured OU branch. Returns its direct child OUs and `limitReached` when the result is truncated at 100 entries. |
 | `GET /organizational-units/scope` (OpenLDAP) | Returns `baseDn`, or 404 when `OPENLDAP_OU_BASE_DN` is unset. |
 | `GET /capabilities` (OpenLDAP) | Returns the configured OU base and whether the caller's application role and deployment settings allow managing OUs or password policies. LDAP ACLs still apply to each operation. |
 | `POST /organizational-units` (OpenLDAP) | JSON body: `name`, optional `parentDn` and `description`. The parent defaults to the configured OU base and must be within that branch. Requires `ROLE_ADMIN` and LDAP add access. |
+| `PUT /users/location`, `PUT /groups/location` (OpenLDAP) | Pass `login` for a user or `group` for a group in the query. Send the current `sourceDn` from the card and the destination OU `parentDn` in JSON. Requires ADMIN and LDAP permissions. See `moveUsers` and `moveGroups` in `GET /capabilities`. Returns 204 on success, 400 for an out-of-base target, 403 for denied access, 404 for unavailable entries or OUs and 409 for conflicting names, stale DNs or protected entries. |
 | `PUT /groups/name` (OpenLDAP) | `group` (query), new `name` (JSON body). Renames the group under the configured group base. Groups configured for application roles are protected. |
 | `DELETE /groups` (OpenLDAP) | `group` (query). Deletes the group. Groups configured for application roles are protected. |
 | `PUT /users/login` (OpenLDAP) | Current `login` (query), new `login` (JSON body). Renames the login RDN under the configured user base. |
 | `DELETE /users` (OpenLDAP) | `login` (query). Deletes the user. Both rename and delete require `ROLE_ADMIN` and corresponding LDAP access. DN references follow the server configuration. Update POSIX `memberUid` assignments separately. |
-| `PUT /groups/description` (OpenLDAP) | `group` (query), `description` (JSON body). Send an empty string to clear it. Requires `ROLE_ADMIN` and LDAP write access. |
+| `PUT /groups/description` (OpenLDAP) | `group` (query), `description` (JSON body). Send an empty string to clear it. Requires `ROLE_ADMIN` and LDAP write access. Send the original description list as `expected`, e.g. `["Team"]` or `[]` when absent.A mismatch returns 409. Omitting `expected` skips this comparison. |
 | `DELETE /organizational-units` (OpenLDAP) | `dn` (query). Deletes an empty OU below the configured base. Requires `ROLE_ADMIN` and LDAP delete access. A non-empty OU returns 409. |
 | `PUT /organizational-units/location` (OpenLDAP) | `dn` (query). JSON body: `name`, optional `parentDn` (defaults to the current parent). Renames or moves the OU within the configured branch. Requires `ROLE_ADMIN` and LDAP Modify DN access. |
 | `PUT /organizational-units/description` (OpenLDAP) | `dn` of an OU below the configured base (query), `description` (JSON body). Send an empty string to clear it. Requires `ROLE_ADMIN` and LDAP write access. |
@@ -71,7 +73,7 @@ Use `/api/freeipa` or `/api/openldap` for the corresponding provider. An LDAP JW
 | `PUT /users/password/reset` (OpenLDAP) | `login` (query), `newPassword` (JSON body). Requires `ROLE_ADMIN` and LDAP permission to reset the target password. Both password endpoints use LDAP Password Modify over verified LDAPS. |
 | `GET /users/password-policy` (OpenLDAP) | `login` (query). Reads the visible user-specific `pwdPolicySubentry` and permitted settings, plus the recorded `accountLockedTime` when visible. Status is `VISIBLE`, `UNAVAILABLE` when the referenced policy cannot be read, or `NO_VISIBLE_ASSIGNMENT`. A server default or selection rule may still apply. |
 | `GET /users/attributes` (OpenLDAP) | `login` (query). Returns the user profile and the readable name, surname or home directory. |
-| `PUT /users/attributes` (OpenLDAP) | `login` (query). JSON body: `commonName` for uid logins, and `surname` for inetOrgPerson or absolute `homeDirectory` for posixAccount. Omit `commonName` for cn logins. Requires `ROLE_ADMIN` and LDAP write access. Unreadable or multivalued edit targets return 409. |
+| `PUT /users/attributes` (OpenLDAP) | `login` (query). JSON body: `commonName` for uid logins, and `surname` for inetOrgPerson or absolute `homeDirectory` for posixAccount. Omit `commonName` for cn logins. Requires `ROLE_ADMIN` and LDAP write access. Unreadable or multivalued edit targets return 409. Send the original GET `attributes` object as `expected`.A mismatch returns 409. Omitting `expected` skips this comparison. |
 | `GET /users/profile` (OpenLDAP) | Returns the configured `loginAttribute` and user `objectClass`. |
 | `POST /users` (OpenLDAP) | JSON body: `login`, `commonName`, plus `surname` for `inetOrgPerson` or `uidNumber`, `gidNumber`, and absolute `homeDirectory` for `posixAccount`. Requires `ROLE_ADMIN` and LDAP add access. The new entry has no password. |
 | `POST /groups` (OpenLDAP) | JSON body: `name`, `type` (`NAMES`, `UNIQUE_NAMES`, or `POSIX`), `gidNumber` (required for POSIX), `initialMember` (required DN for DN groups or optional UID for POSIX). Requires `ROLE_ADMIN` and LDAP add access. |
