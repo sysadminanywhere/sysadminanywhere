@@ -1,14 +1,14 @@
 # Sysadmin Anywhere
 
 ![GitHub Actions Workflow Status](https://img.shields.io/github/actions/workflow/status/sysadminanywhere/sysadminanywhere/maven.yml)
-![Static Badge](https://img.shields.io/badge/version-5.5.0-blue)
+![Static Badge](https://img.shields.io/badge/version-5.5.1-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 ![Java](https://img.shields.io/badge/java-21-orange)
 ![Spring Boot](https://img.shields.io/badge/spring%20boot-4-brightgreen)
 
 A self-hosted web application for managing Microsoft Active Directory, working with FreeIPA and OpenLDAP, and browsing Microsoft Entra ID.
 
-[What's new in 5.5.0](docs/release-5.5.0.md) · [Upgrade and recovery](docs/upgrade-and-recovery.md)
+[What's new in 5.5.1](docs/release-5.5.1.md) · [Upgrade and recovery](docs/upgrade-and-recovery.md)
 
 ![Sysadmin Screenshot](images/screen.png)
 

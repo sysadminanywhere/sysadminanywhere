@@ -2,18 +2,14 @@ package com.sysadminanywhere.incident.service;
 
 import com.sysadminanywhere.common.directory.DirectoryProvider;
 import com.sysadminanywhere.common.directory.dto.ApiTokenIntrospectionResponse;
-import io.jsonwebtoken.Claims;
-import io.jsonwebtoken.Jwts;
-import io.jsonwebtoken.SignatureAlgorithm;
-import io.jsonwebtoken.security.Keys;
+import com.sysadminanywhere.common.security.ServiceJwt;
+import com.nimbusds.jwt.JWTClaimsSet;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClient;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 
-import javax.crypto.SecretKey;
-import java.nio.charset.StandardCharsets;
 import java.util.Date;
 import java.util.List;
 import java.util.Objects;
@@ -41,38 +37,29 @@ public class JwtService {
     }
 
     public String generateToken(String username, List<String> roles, String service) {
-        SecretKey key = Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8));
-
-        return Jwts.builder()
-                .setSubject(username)
+        return ServiceJwt.sign(secret, new JWTClaimsSet.Builder()
+                .subject(username)
                 .claim("roles", roles)
                 .claim("service", service)
-                .setIssuedAt(new Date())
-                .setExpiration(new Date(System.currentTimeMillis() + 1000 * 60 * 60))
-                .signWith(key, SignatureAlgorithm.HS256)
-                .compact();
+                .issueTime(new Date())
+                .expirationTime(new Date(System.currentTimeMillis() + 1000 * 60 * 60))
+                .build());
     }
 
     public JwtPrincipal parseAndValidate(String token) {
-        SecretKey key = Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8));
+        var claims = ServiceJwt.verify(secret, token);
 
-        Claims claims = Jwts.parser()
-                .verifyWith(key)
-                .build()
-                .parseSignedClaims(token)
-                .getPayload();
-
-        String provider = claims.get("directoryProvider", String.class);
+        String provider = ServiceJwt.string(claims, "directoryProvider");
         if (provider != null && !DirectoryProvider.AD.name().equals(provider)) {
             throw new SecurityException("Incident management requires an Active Directory token");
         }
 
         String username = claims.getSubject();
-        List<String> roles = claims.get("roles", List.class);
-        String service = claims.get("service", String.class);
-        String tokenType = claims.get("tokenType", String.class);
-        List<String> scopes = claims.get("scopes", List.class);
-        String tokenId = claims.getId();
+        List<String> roles = ServiceJwt.strings(claims, "roles");
+        String service = ServiceJwt.string(claims, "service");
+        String tokenType = ServiceJwt.string(claims, "tokenType");
+        List<String> scopes = ServiceJwt.strings(claims, "scopes");
+        String tokenId = claims.getJWTID();
         boolean apiToken = "api".equals(tokenType);
         if (apiToken) {
             ApiTokenIntrospectionResponse validation = directoryClient.post()

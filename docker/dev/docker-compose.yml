@@ -41,7 +41,7 @@ services:
       - N8N_PROTOCOL=http
 
   directory:
-    image: sysadminanywhere/directory:${SYSADMINANYWHERE_VERSION:-5.5.0}
+    image: sysadminanywhere/directory:${SYSADMINANYWHERE_VERSION:-5.5.1}
     container_name: directory
     environment:
       SERVER_PORT: 8080
@@ -79,7 +79,7 @@ services:
       - directory_change_journal:/data
 
   inventory:
-    image: sysadminanywhere/inventory:${SYSADMINANYWHERE_VERSION:-5.5.0}
+    image: sysadminanywhere/inventory:${SYSADMINANYWHERE_VERSION:-5.5.1}
     container_name: inventory
     environment:
       PORT: 8080
@@ -106,7 +106,7 @@ services:
     restart: unless-stopped
 
   incident:
-    image: sysadminanywhere/incident:${SYSADMINANYWHERE_VERSION:-5.5.0}
+    image: sysadminanywhere/incident:${SYSADMINANYWHERE_VERSION:-5.5.1}
     container_name: incident
     environment:
       PORT: 8080
@@ -132,7 +132,7 @@ services:
     restart: unless-stopped
 
   sysadminanywhere:
-    image: sysadminanywhere/sysadminanywhere:${SYSADMINANYWHERE_VERSION:-5.5.0}
+    image: sysadminanywhere/sysadminanywhere:${SYSADMINANYWHERE_VERSION:-5.5.1}
     container_name: sysadminanywhere
     ports:
       - "8080:8080"

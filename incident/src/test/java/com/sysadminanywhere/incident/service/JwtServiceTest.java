@@ -1,17 +1,12 @@
 package com.sysadminanywhere.incident.service;
 
-import io.jsonwebtoken.Claims;
-import io.jsonwebtoken.Jwts;
-import io.jsonwebtoken.SignatureAlgorithm;
-import io.jsonwebtoken.security.Keys;
+import com.sysadminanywhere.common.security.ServiceJwt;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.util.ReflectionTestUtils;
 
-import javax.crypto.SecretKey;
-import java.nio.charset.StandardCharsets;
 import java.util.Date;
 import java.util.List;
 
@@ -130,33 +125,23 @@ class JwtServiceTest {
     void generateToken_containsCorrectClaims() {
         String token = jwtService.generateToken("testuser", List.of("ROLE_USER"), "test-service");
 
-        SecretKey key = Keys.hmacShaKeyFor(testSecret.getBytes(StandardCharsets.UTF_8));
-        Claims claims = Jwts.parser()
-                .verifyWith(key)
-                .build()
-                .parseSignedClaims(token)
-                .getPayload();
+        var claims = ServiceJwt.verify(testSecret, token);
 
         assertThat(claims.getSubject()).isEqualTo("testuser");
-        assertThat(claims.get("roles", List.class)).contains("ROLE_USER");
-        assertThat(claims.get("service")).isEqualTo("test-service");
-        assertThat(claims.getIssuedAt()).isNotNull();
-        assertThat(claims.getExpiration()).isAfter(new Date());
+        assertThat(ServiceJwt.strings(claims, "roles")).contains("ROLE_USER");
+        assertThat(claims.getClaim("service")).isEqualTo("test-service");
+        assertThat(claims.getIssueTime()).isNotNull();
+        assertThat(claims.getExpirationTime()).isAfter(new Date());
     }
 
     @Test
     void generateToken_expirationTime_isOneHourFromNow() {
         String token = jwtService.generateToken("testuser", List.of("ROLE_USER"), "test-service");
 
-        SecretKey key = Keys.hmacShaKeyFor(testSecret.getBytes(StandardCharsets.UTF_8));
-        Claims claims = Jwts.parser()
-                .verifyWith(key)
-                .build()
-                .parseSignedClaims(token)
-                .getPayload();
+        var claims = ServiceJwt.verify(testSecret, token);
 
         long expectedExpiration = System.currentTimeMillis() + (1000 * 60 * 60);
-        long actualExpiration = claims.getExpiration().getTime();
+        long actualExpiration = claims.getExpirationTime().getTime();
         
         // Allow for small time difference (within 1 second)
         assertThat(Math.abs(actualExpiration - expectedExpiration)).isLessThan(1000);

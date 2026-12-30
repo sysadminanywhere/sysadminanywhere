@@ -41,7 +41,7 @@ jobs:
             repository="$module"
             if [[ "$module" == main ]]; then repository=sysadminanywhere; fi
             image="sysadminanywhere/$repository:$VERSION"
-            docker build --pull --tag "$image" "./$module"
+            docker build --pull --no-cache --tag "$image" "./$module"
             docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
               -v trivy-cache:/root/.cache/trivy aquasec/trivy:0.76.2 image \
               --scanners vuln --timeout 15m --no-progress --format json "$image" > "scan-results/$module.json"
@@ -53,6 +53,10 @@ jobs:
         with:
           name: release-image-vulnerabilities
           path: scan-results/
+
+      - name: Reject high and critical vulnerabilities before publishing
+        run: |
+          python3 .github/check-image-scans.py scan-results
 
       - name: Publish Docker images
         run: |
